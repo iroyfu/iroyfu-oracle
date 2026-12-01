@@ -37,8 +37,6 @@ body{margin:0;padding:20px 16px 40px;background:var(--bg);background-image:radia
 .proc-row{display:flex;justify-content:space-between;padding:4px 8px;background:rgba(255,255,255,.03);border-radius:6px}
 .grid2{display:grid;grid-template-columns:1fr 1.35fr;gap:16px;margin-bottom:16px}
 @media(max-width:860px){.grid2{grid-template-columns:1fr}}
-.bars{display:flex;align-items:flex-end;gap:3px;height:86px;padding-top:6px}
-.bar{flex:1;border-radius:3px 3px 0 0;min-height:3px;transition:height .2s}
 .seg{display:inline-flex;background:rgba(2,6,23,.7);border:1px solid var(--border);border-radius:8px;padding:2px;gap:2px}
 .seg button{background:none;border:none;color:var(--muted);font-size:11px;padding:3px 8px;border-radius:6px;cursor:pointer;transition:all .15s}
 .seg button.active{background:rgba(56,189,248,.18);color:var(--cyan);font-weight:600}
@@ -127,7 +125,10 @@ th{color:var(--muted);font-weight:500}
         <div id="p95" style="font-size:28px;font-weight:700">--%</div>
         <div id="st" style="font-size:12px">读取中...</div>
       </div>
-      <div id="bars" class="bars"></div>
+      <div class="svg-wrap">
+        <svg id="p95_svg" viewBox="0 0 380 105" width="100%" height="105"></svg>
+        <div class="tip" id="p95_tip"></div>
+      </div>
     </div>
 
     <div class="card">
@@ -190,7 +191,6 @@ function niceBounds(vals, isPct){
   const maxV = Math.max(...vals, 0);
   const minV = Math.min(...vals, 0);
   if(isPct){
-    // 如果波动集中在高位（如内存 40%~45%），动态抬高下界；否则从 0 开始
     if(minV > 20 && (maxV - minV) < 18){
       const lo = Math.max(0, Math.floor((minV - 4) / 5) * 5);
       const hi = Math.min(100, Math.ceil((maxV + 4) / 5) * 5);
@@ -221,7 +221,6 @@ function renderLineChart(svgId, tipId, items, opts){
   const gy = v => padT + ch - ((v - yMin) / ySpan) * ch;
 
   let html = `<defs><linearGradient id="g_${svgId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${opts.color}" stop-opacity="0.32"/><stop offset="100%" stop-color="${opts.color}" stop-opacity="0"/></linearGradient></defs>`;
-  // Y轴动态网格线（3条：顶、中、底）
   [0, 0.5, 1].forEach(r=>{
     const val = yMin + ySpan * r;
     const y = gy(val);
@@ -229,7 +228,6 @@ function renderLineChart(svgId, tipId, items, opts){
     html += `<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3 3"/>`;
     html += `<text x="${padL-6}" y="${y+3}" fill="#64748b" font-size="9" text-anchor="end">${lbl}</text>`;
   });
-  // X轴首中尾时间标签
   [0, Math.floor((items.length-1)/2), items.length-1].forEach((idx, k)=>{
     const anchor = k===0 ? 'start' : (k===2 ? 'end' : 'middle');
     html += `<text x="${gx(idx)}" y="${H-4}" fill="#64748b" font-size="9" text-anchor="${anchor}">${items[idx].t}</text>`;
@@ -261,6 +259,42 @@ function renderLineChart(svgId, tipId, items, opts){
     if(cd) cd.setAttribute('visibility','hidden');
     tip.style.opacity = 0;
   };
+}
+
+function renderP95Chart(arr, curP95){
+  const svg = document.getElementById('p95_svg'), tip = document.getElementById('p95_tip');
+  const W = 380, H = 105, padL = 34, padR = 8, padT = 16, padB = 10;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  if(!arr || !arr.length){
+    svg.innerHTML = `<text x="${W/2}" y="${H/2}" fill="#64748b" font-size="12" text-anchor="middle">等待 sysstat 采样...</text>`;
+    return;
+  }
+  const maxV = Math.max(25, ...arr, curP95);
+  const yMax = Math.min(100, Math.ceil((maxV * 1.15) / 5) * 5);
+  const gy = v => padT + ch - (Math.min(v, yMax) / yMax) * ch;
+  let html = '';
+  [0, 20, yMax].forEach(val => {
+    const y = gy(val), isSafe = val === 20;
+    html += `<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="${isSafe?'rgba(52,211,153,0.5)':'rgba(255,255,255,0.06)'}" stroke-dasharray="${isSafe?'4 3':'3 3'}" stroke-width="${isSafe?1.2:1}"/>`;
+    html += `<text x="${padL-5}" y="${y+3}" fill="${isSafe?'#34d399':'#64748b'}" font-size="9" text-anchor="end">${val}%</text>`;
+  });
+  const gap = 3, bw = Math.max(4, (cw - gap * (arr.length - 1)) / arr.length);
+  arr.forEach((v, i) => {
+    const x = padL + i * (bw + gap);
+    const y = gy(v), h = Math.max(3, padT + ch - y);
+    const fill = v >= 20 ? '#34d399' : '#38bdf8';
+    html += `<rect class="pbar-r" data-i="${i}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.88" style="cursor:pointer"/>`;
+  });
+  html += `<text x="${W-padR}" y="${gy(20)-4}" fill="#34d399" font-size="8.5" text-anchor="end">20% 安全线</text>`;
+  svg.innerHTML = html;
+  svg.onmousemove = e => {
+    const r = e.target.closest('.pbar-r');
+    if(!r){ tip.style.opacity = 0; return; }
+    const i = +r.dataset.i, v = arr[i], minsAgo = (arr.length - 1 - i) * 10;
+    tip.textContent = `${minsAgo===0?'最近一次':minsAgo+'分钟前'} · CPU ${v.toFixed(2)}%`;
+    tip.style.opacity = 1;
+  };
+  svg.onmouseleave = () => { tip.style.opacity = 0; };
 }
 
 function renderHistory(){
@@ -356,7 +390,7 @@ async function load(){
   p.textContent=d.p95.toFixed(2)+'%'; p.style.color=d.p95>=20?'var(--green)':'var(--amber)';
   document.getElementById('cnt').textContent=d.samples+' 个采样点';
   document.getElementById('st').innerHTML=d.running?'<span style="color:var(--rose)">● 正在补跑保活</span>':'<span style="color:var(--green)">● 静默待机中</span>';
-  document.getElementById('bars').innerHTML=d.recent.map(v=>`<div class="bar" style="height:${Math.min(100,Math.max(4,v))}%;background:${v>=20?'var(--green)':'var(--cyan)'}" title="${v.toFixed(1)}%"></div>`).join('');
+  renderP95Chart(d.recent, d.p95);
 
   HIST_DATA = d.history || [];
   renderHistory();
