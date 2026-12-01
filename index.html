@@ -9,7 +9,8 @@ body{margin:0;padding:20px 16px 40px;background:var(--bg);background-image:radia
 .mood{font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(56,189,248,.12);color:var(--cyan);border:1px solid rgba(56,189,248,.25);font-weight:500}
 .nav-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .btn{background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:6px 12px;font-size:12px;cursor:pointer;transition:all .2s}
-.btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2)}
+.btn:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.2)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
 .btn-accent{background:rgba(56,189,248,.15);color:var(--cyan);border-color:rgba(56,189,248,.3)}
 .bento{display:grid;grid-template-columns:330px 1fr;gap:16px;margin-bottom:16px}
 @media(max-width:860px){.bento{grid-template-columns:1fr}}
@@ -42,13 +43,16 @@ body{margin:0;padding:20px 16px 40px;background:var(--bg);background-image:radia
 .seg button.active{background:rgba(56,189,248,.18);color:var(--cyan);font-weight:600}
 .svg-wrap{position:relative;width:100%;user-select:none}
 .tip{position:absolute;top:4px;right:6px;font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(15,23,42,.92);border:1px solid rgba(255,255,255,.12);color:var(--text);pointer-events:none;opacity:0;transition:opacity .12s;font-family:ui-monospace,Menlo,monospace}
-.ping-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:8px;margin-top:12px}
-.ping-item{background:rgba(2,6,23,.55);border:1px solid var(--border);border-radius:10px;padding:8px 12px;display:flex;justify-content:space-between;font-size:12px}
+.ping-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:8px;margin-top:12px}
+.ping-grid.compact{grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:6px}
+.ping-item{background:rgba(2,6,23,.55);border:1px solid var(--border);border-radius:10px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:4px}
+.ping-grid.compact .ping-item{padding:6px 8px;font-size:11.5px}
 table{width:100%;border-collapse:collapse;font-size:12px}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border)}
 th{color:var(--muted);font-weight:500}
 .tag{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600}
 .t-skip{background:rgba(52,211,153,.15);color:var(--green)}.t-trigger{background:rgba(251,191,36,.15);color:var(--amber)}.t-run{background:rgba(251,113,133,.15);color:var(--rose)}
+.pager{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding-top:4px}
 </style></head><body>
 <div class="wrap">
   <div class="nav">
@@ -168,13 +172,14 @@ th{color:var(--muted);font-weight:500}
   <div class="card" style="margin-bottom:16px">
     <div class="card-title" style="margin:0">
       <span style="color:var(--text);font-size:13px;font-weight:600">🌐 全球节点延迟测速 (TCP 443)</span>
-      <div style="display:flex;align-items:center;gap:8px">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
         <span id="ping_cd" style="font-size:11px;color:var(--muted)">准备测速...</span>
+        <button class="btn" id="pexp" onclick="togglePingExpand()">展开名称</button>
         <button class="btn" id="pauto" onclick="toggleAutoPing()">自动: 开</button>
         <button class="btn btn-accent" id="pbtn" onclick="testPing()">立即测速</button>
       </div>
     </div>
-    <div class="ping-grid" id="pings">
+    <div class="ping-grid compact" id="pings">
       <div style="grid-column:1/-1;text-align:center;font-size:12px;color:var(--muted);padding:6px">正在初始化首次全球测速...</div>
     </div>
   </div>
@@ -184,14 +189,29 @@ th{color:var(--muted);font-weight:500}
     <div style="overflow-x:auto">
       <table><thead><tr><th>时间</th><th>当时 P95</th><th>动态阈值</th><th>动作</th><th>详情</th></tr></thead><tbody id="logs"></tbody></table>
     </div>
+    <div class="pager" id="log_pager" style="display:none">
+      <span id="log_info" style="font-size:11px;color:var(--muted)"></span>
+      <div style="display:flex;gap:6px">
+        <button class="btn" id="log_prev" onclick="chgLogPage(-1)">上一页</button>
+        <button class="btn" id="log_next" onclick="chgLogPage(1)">下一页</button>
+      </div>
+    </div>
   </div>
 </div>
 
 <script>
 const fmt = k => k >= 1024 ? (k/1024).toFixed(2)+' MB/s' : k.toFixed(1)+' KB/s';
+const FLAGS = {
+  '北京':'🇨🇳','上海':'🇨🇳','广州':'🇨🇳','香港':'🇭🇰','台北':'🇹🇼',
+  '东京':'🇯🇵','大阪':'🇯🇵','首尔':'🇰🇷','新加坡':'🇸🇬','雅加达':'🇮🇩',
+  '孟买':'🇮🇳','悉尼':'🇦🇺','硅谷':'🇺🇸','俄勒冈':'🇺🇸','洛杉矶':'🇺🇸','纽约':'🇺🇸',
+  '多伦多':'🇨🇦','圣保罗':'🇧🇷','伦敦':'🇬🇧','法兰克福':'🇩🇪','巴黎':'🇫🇷',
+  '都柏林':'🇮🇪','斯德哥尔摩':'🇸🇪','米兰':'🇮🇹','迪拜':'🇦🇪'
+};
 let HIST_DATA = [], LIVE_CPU60 = [], LIVE_MEM60 = [], LIVE_NET60 = [], LAST_LIVE = null;
 let CUR_METRIC = 'cpu', CUR_RANGE = 60, CUR_LIVE = 'cpu', CUR_RADAR = 'live';
-let PING_AUTO = true, PING_CD = 15, PING_BUSY = false;
+let PING_AUTO = true, PING_CD = 15, PING_BUSY = false, PING_EXPAND = false, LAST_PINGS = [];
+let ALL_EVENTS = [], LOG_PAGE = 1, LOG_SIZE = 10;
 
 function setRadarMode(m, btn){
   CUR_RADAR = m;
@@ -415,6 +435,25 @@ function drawRadar(vals, labels, color='#38bdf8'){
   svg.innerHTML=html;
 }
 
+function togglePingExpand(){
+  PING_EXPAND = !PING_EXPAND;
+  document.getElementById('pexp').textContent = PING_EXPAND ? '精简显示' : '展开名称';
+  renderPings();
+}
+
+function renderPings(){
+  const box = document.getElementById('pings');
+  box.className = PING_EXPAND ? 'ping-grid' : 'ping-grid compact';
+  if(!LAST_PINGS.length) return;
+  box.innerHTML = LAST_PINGS.map(x=>{
+    const c = x.ms<0 ? '#64748b' : (x.ms<60 ? '#34d399' : (x.ms<160 ? '#fbbf24' : '#fb7185'));
+    const flag = FLAGS[x.name] || '🌐';
+    const msTxt = x.ms<0 ? '超时' : (PING_EXPAND ? x.ms+' ms' : x.ms+'ms');
+    const left = PING_EXPAND ? `${flag} ${x.name}` : flag;
+    return `<div class="ping-item" title="${x.name}: ${x.ms<0?'超时':x.ms+' ms'}"><span>${left}</span><b style="color:${c}">${msTxt}</b></div>`;
+  }).join('');
+}
+
 function toggleAutoPing(){
   PING_AUTO = !PING_AUTO;
   const b = document.getElementById('pauto');
@@ -431,11 +470,8 @@ async function testPing(){
   try{
     const r=await fetch('/api/ping');
     if(r.status===401) return location.reload();
-    const list=await r.json();
-    document.getElementById('pings').innerHTML=list.map(x=>{
-      const c=x.ms<0?'#64748b':(x.ms<60?'#34d399':(x.ms<160?'#fbbf24':'#fb7185'));
-      return `<div class="ping-item"><span>${x.name}</span><b style="color:${c}">${x.ms<0?'超时':x.ms+' ms'}</b></div>`;
-    }).join('');
+    LAST_PINGS = await r.json();
+    renderPings();
   }finally{
     PING_BUSY = false; PING_CD = 15;
     b.textContent='立即测速'; b.disabled=false;
@@ -449,6 +485,30 @@ setInterval(()=>{
   if(PING_CD <= 0){ testPing(); }
   else { document.getElementById('ping_cd').textContent = `${PING_CD}s 后刷新`; }
 }, 1000);
+
+function chgLogPage(delta){
+  const total = Math.max(1, Math.ceil(ALL_EVENTS.length / LOG_SIZE));
+  LOG_PAGE = Math.max(1, Math.min(total, LOG_PAGE + delta));
+  renderLogs();
+}
+
+function renderLogs(){
+  const tb = document.getElementById('logs'), pager = document.getElementById('log_pager');
+  if(!ALL_EVENTS.length){
+    tb.innerHTML = '<tr><td colspan="5" style="color:var(--muted);text-align:center">暂无记录，等待下一个整点自动触发</td></tr>';
+    pager.style.display = 'none';
+    return;
+  }
+  const total = Math.max(1, Math.ceil(ALL_EVENTS.length / LOG_SIZE));
+  if(LOG_PAGE > total) LOG_PAGE = total;
+  const start = (LOG_PAGE - 1) * LOG_SIZE;
+  const pageItems = ALL_EVENTS.slice(start, start + LOG_SIZE);
+  tb.innerHTML = pageItems.map(e=>`<tr><td>${e.time}</td><td>${e.p95}%</td><td>${e.target}%</td><td><span class="tag t-${e.action}">${e.action}</span></td><td>${e.detail}</td></tr>`).join('');
+  pager.style.display = 'flex';
+  document.getElementById('log_info').textContent = `第 ${LOG_PAGE} / ${total} 页 · 共 ${ALL_EVENTS.length} 条`;
+  document.getElementById('log_prev').disabled = LOG_PAGE <= 1;
+  document.getElementById('log_next').disabled = LOG_PAGE >= total;
+}
 
 async function boost(){
   const b=document.getElementById('boostBtn'); b.disabled=true; b.textContent='🔥 小鸡奔跑中...';
@@ -511,7 +571,8 @@ async function load(){
   renderHistory();
   renderRadarByMode();
 
-  document.getElementById('logs').innerHTML=d.events.length?d.events.map(e=>`<tr><td>${e.time}</td><td>${e.p95}%</td><td>${e.target}%</td><td><span class="tag t-${e.action}">${e.action}</span></td><td>${e.detail}</td></tr>`).join(''):'<tr><td colspan="5" style="color:var(--muted);text-align:center">暂无记录，等待下一个整点自动触发</td></tr>';
+  ALL_EVENTS = d.events || [];
+  renderLogs();
 }
 load(); setInterval(load, 2500); testPing();
 </script></body></html>
