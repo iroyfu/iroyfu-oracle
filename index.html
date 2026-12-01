@@ -103,7 +103,14 @@ th{color:var(--muted);font-weight:500}
 
       <div class="hw-split">
         <div class="chart-box">
-          <div class="card-title"><span>CPU 实时波形 (60s · 动态坐标)</span><span id="cores">--</span></div>
+          <div class="card-title">
+            <div class="seg" id="live_seg">
+              <button class="active" onclick="setLiveMetric('cpu',this)">实时 CPU</button>
+              <button onclick="setLiveMetric('mem',this)">内存</button>
+              <button onclick="setLiveMetric('net',this)">网络</button>
+            </div>
+            <span id="cores" style="font-size:11px">--</span>
+          </div>
           <div class="svg-wrap" id="spark_wrap">
             <svg id="spark" viewBox="0 0 340 105" width="100%" height="105"></svg>
             <div class="tip" id="spark_tip"></div>
@@ -172,8 +179,15 @@ th{color:var(--muted);font-weight:500}
 
 <script>
 const fmt = k => k >= 1024 ? (k/1024).toFixed(2)+' MB/s' : k.toFixed(1)+' KB/s';
-let HIST_DATA = [], LIVE_CPU60 = [], CUR_METRIC = 'cpu', CUR_RANGE = 60;
+let HIST_DATA = [], LIVE_CPU60 = [], LIVE_MEM60 = [], LIVE_NET60 = [];
+let CUR_METRIC = 'cpu', CUR_RANGE = 60, CUR_LIVE = 'cpu';
 
+function setLiveMetric(m, btn){
+  CUR_LIVE = m;
+  document.querySelectorAll('#live_seg button').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  renderLive();
+}
 function setMetric(m, btn){
   CUR_METRIC = m;
   document.querySelectorAll('#metric_seg button').forEach(b=>b.classList.remove('active'));
@@ -259,6 +273,26 @@ function renderLineChart(svgId, tipId, items, opts){
     if(cd) cd.setAttribute('visibility','hidden');
     tip.style.opacity = 0;
   };
+}
+
+function renderLive(){
+  if(CUR_LIVE === 'cpu'){
+    renderLineChart('spark', 'spark_tip', LIVE_CPU60, {w:340, h:105, color:'#38bdf8', isPct:true});
+  } else if(CUR_LIVE === 'mem'){
+    const items = LIVE_MEM60.map((v,i)=>({
+      t: i===LIVE_MEM60.length-1?'现在':`-${Math.round((LIVE_MEM60.length-1-i)*2.5)}s`,
+      v,
+      tip: `${i===LIVE_MEM60.length-1?'当前':Math.round((LIVE_MEM60.length-1-i)*2.5)+'秒前'} · 内存 ${v}%`
+    }));
+    renderLineChart('spark', 'spark_tip', items, {w:340, h:105, color:'#a78bfa', isPct:true});
+  } else {
+    const items = LIVE_NET60.map((x,i)=>({
+      t: i===LIVE_NET60.length-1?'现在':`-${Math.round((LIVE_NET60.length-1-i)*2.5)}s`,
+      v: x.rx + x.tx,
+      tip: `${i===LIVE_NET60.length-1?'当前':Math.round((LIVE_NET60.length-1-i)*2.5)+'秒前'} · ↓${fmt(x.rx)} ↑${fmt(x.tx)}`
+    }));
+    renderLineChart('spark', 'spark_tip', items, {w:340, h:105, color:'#34d399', isPct:false});
+  }
 }
 
 function renderP95Chart(arr, curP95){
@@ -380,7 +414,11 @@ async function load(){
   document.getElementById('dsk_s').textContent=`${L.disk_used}/${L.disk_total}G`;
 
   LIVE_CPU60 = L.cpu_60s.map((v,i)=>({t: i===L.cpu_60s.length-1?'现在':`-${(L.cpu_60s.length-1-i)*2}s`, v, tip:`${i===L.cpu_60s.length-1?'当前':(L.cpu_60s.length-1-i)*2+'秒前'} · CPU ${v}%`}));
-  renderLineChart('spark', 'spark_tip', LIVE_CPU60, {w:340, h:105, color:'#38bdf8', isPct:true});
+  if(!LIVE_MEM60.length) LIVE_MEM60.push(L.mem_pct);
+  LIVE_MEM60.push(L.mem_pct); if(LIVE_MEM60.length>25) LIVE_MEM60.shift();
+  if(!LIVE_NET60.length) LIVE_NET60.push({rx:L.net_rx_kbs, tx:L.net_tx_kbs});
+  LIVE_NET60.push({rx:L.net_rx_kbs, tx:L.net_tx_kbs}); if(LIVE_NET60.length>25) LIVE_NET60.shift();
+  renderLive();
 
   document.getElementById('procs').innerHTML=L.procs.map(p=>`<div class="proc-row"><span>${p.name}</span><span style="color:var(--cyan)">${p.cpu}% / ${p.mem}%</span></div>`).join('');
   drawRadar([L.cpu, Math.min(100,(L.net_rx_kbs+L.net_tx_kbs)/20), L.disk_pct, Math.min(100,L.load1*50), L.mem_pct, L.swap_pct],
