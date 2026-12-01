@@ -15,7 +15,7 @@ body{margin:0;padding:20px 16px 40px;background:var(--bg);background-image:radia
 @media(max-width:860px){.bento{grid-template-columns:1fr}}
 .card{background:var(--card);backdrop-filter:blur(14px);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 .card-title{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-weight:500}
-.ip-pill{background:rgba(2,6,23,.75);border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.ip-pill{background:rgba(2,6,23,.75);border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:12px}
 .ip-num{font-size:21px;font-weight:700;letter-spacing:.5px;margin:4px 0;font-family:ui-monospace,Menlo,monospace}
 .radar-wrap{position:relative;width:246px;height:220px;margin:0 auto}
 .egg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:62px;height:76px;border-radius:50% 50% 46% 46%/58% 58% 42% 42%;background:radial-gradient(circle at 35% 28%,#ffffff,#cbd5e1);color:#0f172a;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 0 24px rgba(56,189,248,.28),0 8px 18px rgba(0,0,0,.5);font-weight:800}
@@ -42,7 +42,7 @@ body{margin:0;padding:20px 16px 40px;background:var(--bg);background-image:radia
 .seg button.active{background:rgba(56,189,248,.18);color:var(--cyan);font-weight:600}
 .svg-wrap{position:relative;width:100%;user-select:none}
 .tip{position:absolute;top:4px;right:6px;font-size:11px;padding:3px 8px;border-radius:6px;background:rgba(15,23,42,.92);border:1px solid rgba(255,255,255,.12);color:var(--text);pointer-events:none;opacity:0;transition:opacity .12s;font-family:ui-monospace,Menlo,monospace}
-.ping-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:12px}
+.ping-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:8px;margin-top:12px}
 .ping-item{background:rgba(2,6,23,.55);border:1px solid var(--border);border-radius:10px;padding:8px 12px;display:flex;justify-content:space-between;font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:12px}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border)}
@@ -68,6 +68,12 @@ th{color:var(--muted);font-weight:500}
         <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between">
           <span id="net_spd">↑ 0 KB/s · ↓ 0 KB/s</span>
           <span id="tcp">TCP: 0</span>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:center;margin-bottom:4px">
+        <div class="seg" id="radar_seg">
+          <button class="active" onclick="setRadarMode('live',this)">实时六边形</button>
+          <button onclick="setRadarMode('avg',this)">历史均值</button>
         </div>
       </div>
       <div class="radar-wrap">
@@ -162,10 +168,14 @@ th{color:var(--muted);font-weight:500}
   <div class="card" style="margin-bottom:16px">
     <div class="card-title" style="margin:0">
       <span style="color:var(--text);font-size:13px;font-weight:600">🌐 全球节点延迟测速 (TCP 443)</span>
-      <button class="btn btn-accent" id="pbtn" onclick="testPing()">开始测速</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span id="ping_cd" style="font-size:11px;color:var(--muted)">准备测速...</span>
+        <button class="btn" id="pauto" onclick="toggleAutoPing()">自动: 开</button>
+        <button class="btn btn-accent" id="pbtn" onclick="testPing()">立即测速</button>
+      </div>
     </div>
     <div class="ping-grid" id="pings">
-      <div style="grid-column:1/-1;text-align:center;font-size:12px;color:var(--muted);padding:6px">点击右上角按钮，实时测试本机到全球 12 个区域的网络延迟</div>
+      <div style="grid-column:1/-1;text-align:center;font-size:12px;color:var(--muted);padding:6px">正在初始化首次全球测速...</div>
     </div>
   </div>
 
@@ -179,9 +189,16 @@ th{color:var(--muted);font-weight:500}
 
 <script>
 const fmt = k => k >= 1024 ? (k/1024).toFixed(2)+' MB/s' : k.toFixed(1)+' KB/s';
-let HIST_DATA = [], LIVE_CPU60 = [], LIVE_MEM60 = [], LIVE_NET60 = [];
-let CUR_METRIC = 'cpu', CUR_RANGE = 60, CUR_LIVE = 'cpu';
+let HIST_DATA = [], LIVE_CPU60 = [], LIVE_MEM60 = [], LIVE_NET60 = [], LAST_LIVE = null;
+let CUR_METRIC = 'cpu', CUR_RANGE = 60, CUR_LIVE = 'cpu', CUR_RADAR = 'live';
+let PING_AUTO = true, PING_CD = 15, PING_BUSY = false;
 
+function setRadarMode(m, btn){
+  CUR_RADAR = m;
+  document.querySelectorAll('#radar_seg button').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  renderRadarByMode();
+}
 function setLiveMetric(m, btn){
   CUR_LIVE = m;
   document.querySelectorAll('#live_seg button').forEach(b=>b.classList.remove('active'));
@@ -341,7 +358,29 @@ function renderHistory(){
   renderLineChart('hist_svg', 'hist_tip', slice.map(cfg.map), {w:480, h:135, color:cfg.color, isPct:cfg.isPct});
 }
 
-function drawRadar(vals, labels){
+function renderRadarByMode(){
+  if(!LAST_LIVE) return;
+  const L = LAST_LIVE;
+  if(CUR_RADAR === 'live' || !HIST_DATA.length){
+    drawRadar(
+      [L.cpu, Math.min(100,(L.net_rx_kbs+L.net_tx_kbs)/20), L.disk_pct, Math.min(100,L.load1*50), L.mem_pct, L.swap_pct],
+      [['CPU',L.cpu+'%'],['NET',fmt(L.net_rx_kbs+L.net_tx_kbs)],['DSK',L.disk_pct+'%'],['LOD',L.load1.toFixed(2)],['MEM',L.mem_pct+'%'],['SWP',L.swap_pct+'%']],
+      '#38bdf8', 'rgba(56,189,248,0.22)'
+    );
+  } else {
+    const n = HIST_DATA.length;
+    const avgCpu = +(HIST_DATA.reduce((s,x)=>s+x.cpu,0)/n).toFixed(1);
+    const avgMem = +(HIST_DATA.reduce((s,x)=>s+x.mem,0)/n).toFixed(1);
+    const avgNet = HIST_DATA.reduce((s,x)=>s+x.rx+x.tx,0)/n;
+    drawRadar(
+      [avgCpu, Math.min(100,avgNet/20), L.disk_pct, Math.min(100,L.load1*50), avgMem, L.swap_pct],
+      [['CPU均',avgCpu+'%'],['NET均',fmt(avgNet)],['DSK',L.disk_pct+'%'],['LOD',L.load1.toFixed(2)],['MEM均',avgMem+'%'],['SWP',L.swap_pct+'%']],
+      '#a78bfa', 'rgba(167,139,250,0.22)'
+    );
+  }
+}
+
+function drawRadar(vals, labels, stroke='#38bdf8', fill='rgba(56,189,248,0.22)'){
   const cx=123, cy=110, R=74, svg=document.getElementById('radar');
   let html='';
   [0.33,0.66,1].forEach(s=>{
@@ -359,19 +398,45 @@ function drawRadar(vals, labels){
     const a=-Math.PI/2+i*Math.PI/3, r=Math.max(0.16,Math.min(1,v/100))*R;
     return `${cx+r*Math.cos(a)},${cy+r*Math.sin(a)}`;
   }).join(' ');
-  html+=`<polygon points="${dpts}" fill="rgba(56,189,248,0.22)" stroke="#38bdf8" stroke-width="1.8"/>`;
+  html+=`<polygon points="${dpts}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
   svg.innerHTML=html;
 }
-async function testPing(){
-  const b=document.getElementById('pbtn'); b.textContent='测速中...'; b.disabled=true;
-  const r=await fetch('/api/ping'); if(r.status===401) return location.reload();
-  const list=await r.json();
-  document.getElementById('pings').innerHTML=list.map(x=>{
-    const c=x.ms<0?'#64748b':(x.ms<60?'#34d399':(x.ms<160?'#fbbf24':'#fb7185'));
-    return `<div class="ping-item"><span>${x.name}</span><b style="color:${c}">${x.ms<0?'超时':x.ms+' ms'}</b></div>`;
-  }).join('');
-  b.textContent='重新测速'; b.disabled=false;
+
+function toggleAutoPing(){
+  PING_AUTO = !PING_AUTO;
+  const b = document.getElementById('pauto');
+  b.textContent = PING_AUTO ? '自动: 开' : '自动: 关';
+  if(PING_AUTO){ PING_CD = 15; }
+  else { document.getElementById('ping_cd').textContent = '已暂停自动测速'; }
 }
+
+async function testPing(){
+  if(PING_BUSY) return;
+  PING_BUSY = true;
+  const b=document.getElementById('pbtn'), cd=document.getElementById('ping_cd');
+  b.textContent='测速中...'; b.disabled=true; cd.textContent='正在并发探测...';
+  try{
+    const r=await fetch('/api/ping');
+    if(r.status===401) return location.reload();
+    const list=await r.json();
+    document.getElementById('pings').innerHTML=list.map(x=>{
+      const c=x.ms<0?'#64748b':(x.ms<60?'#34d399':(x.ms<160?'#fbbf24':'#fb7185'));
+      return `<div class="ping-item"><span>${x.name}</span><b style="color:${c}">${x.ms<0?'超时':x.ms+' ms'}</b></div>`;
+    }).join('');
+  }finally{
+    PING_BUSY = false; PING_CD = 15;
+    b.textContent='立即测速'; b.disabled=false;
+    cd.textContent = PING_AUTO ? `15s 后刷新` : '已暂停自动测速';
+  }
+}
+
+setInterval(()=>{
+  if(!PING_AUTO || PING_BUSY || document.hidden) return;
+  PING_CD--;
+  if(PING_CD <= 0){ testPing(); }
+  else { document.getElementById('ping_cd').textContent = `${PING_CD}s 后刷新`; }
+}, 1000);
+
 async function boost(){
   const b=document.getElementById('boostBtn'); b.disabled=true; b.textContent='🔥 小鸡奔跑中...';
   await fetch('/api/boost',{method:'POST'});
@@ -381,9 +446,10 @@ async function logout(){
   await fetch('/api/logout',{method:'POST'}); location.reload();
 }
 async function load(){
+  if(document.hidden) return;
   const r=await fetch('/api/data');
   if(r.status===401) return location.reload();
-  const d=await r.json(); const L=d.live;
+  const d=await r.json(); const L=d.live; LAST_LIVE = L;
   document.getElementById('ts').textContent=new Date().toLocaleTimeString();
   document.getElementById('ip').textContent=d.geo.ip;
   document.getElementById('loc').textContent=d.geo.loc;
@@ -421,8 +487,6 @@ async function load(){
   renderLive();
 
   document.getElementById('procs').innerHTML=L.procs.map(p=>`<div class="proc-row"><span>${p.name}</span><span style="color:var(--cyan)">${p.cpu}% / ${p.mem}%</span></div>`).join('');
-  drawRadar([L.cpu, Math.min(100,(L.net_rx_kbs+L.net_tx_kbs)/20), L.disk_pct, Math.min(100,L.load1*50), L.mem_pct, L.swap_pct],
-    [['CPU',L.cpu+'%'],['NET',fmt(L.net_rx_kbs+L.net_tx_kbs)],['DSK',L.disk_pct+'%'],['LOD',L.load1.toFixed(2)],['MEM',L.mem_pct+'%'],['SWP',L.swap_pct+'%']]);
 
   const p=document.getElementById('p95');
   p.textContent=d.p95.toFixed(2)+'%'; p.style.color=d.p95>=20?'var(--green)':'var(--amber)';
@@ -432,8 +496,9 @@ async function load(){
 
   HIST_DATA = d.history || [];
   renderHistory();
+  renderRadarByMode();
 
   document.getElementById('logs').innerHTML=d.events.length?d.events.map(e=>`<tr><td>${e.time}</td><td>${e.p95}%</td><td>${e.target}%</td><td><span class="tag t-${e.action}">${e.action}</span></td><td>${e.detail}</td></tr>`).join(''):'<tr><td colspan="5" style="color:var(--muted);text-align:center">暂无记录，等待下一个整点自动触发</td></tr>';
 }
-load(); setInterval(load, 2500);
+load(); setInterval(load, 2500); testPing();
 </script></body></html>
