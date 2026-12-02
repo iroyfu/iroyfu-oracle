@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 LOCK_FILE="/var/lock/auto-keepalive.lock"
