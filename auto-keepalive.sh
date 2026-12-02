@@ -14,6 +14,8 @@ trap 'rm -f "$LOCK_FILE"' EXIT
 
 
 LOG="/var/log/keepalive-events.jsonl"
+MODE_TAG="[自动]"
+if [ "${1:-}" = "--manual" ]; then MODE_TAG="[手动]"; fi
 
 NCPU="$(nproc 2>/dev/null || echo 1)"
 
