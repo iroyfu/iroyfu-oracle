@@ -75,13 +75,22 @@ sudo tee /usr/local/bin/up > /dev/null << 'UP'
 
 #!/bin/bash
 
-cd /opt/roy-panel && git pull --ff-only && sudo systemctl restart keepalive-panel && echo "✅ 面板已更新并重启"
+cd /opt/roy-panel && git pull --ff-only && [ -f /opt/roy-panel/auto-keepalive.sh ] && sudo cp /opt/roy-panel/auto-keepalive.sh /usr/local/bin/auto-keepalive.sh && sudo chmod +x /usr/local/bin/auto-keepalive.sh; [ -f /opt/roy-panel/keepalive-check.sh ] && sudo cp /opt/roy-panel/keepalive-check.sh /usr/local/bin/keepalive-check.sh && sudo chmod +x /usr/local/bin/keepalive-check.sh; sudo systemctl restart keepalive-panel && echo "✅ 面板与脚本已更新并重启"
 
 UP
 
 sudo chmod +x /usr/local/bin/up
 
 
+
+
+echo "4.5/5 安装保活自检脚本与每小时自动巡检..."
+if [ -f /opt/roy-panel/keepalive-check.sh ]; then
+  sudo cp /opt/roy-panel/keepalive-check.sh /usr/local/bin/keepalive-check.sh
+  sudo chmod +x /usr/local/bin/keepalive-check.sh
+  (sudo crontab -l 2>/dev/null | grep -v "keepalive-check.sh"; echo "15 * * * * /usr/local/bin/keepalive-check.sh --cron") | sudo crontab -
+  sudo /usr/local/bin/keepalive-check.sh --cron || true
+fi
 
 echo "5/5 放行 11100 端口..."
 
