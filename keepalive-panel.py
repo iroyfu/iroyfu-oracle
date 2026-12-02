@@ -326,7 +326,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/keepalive-now":
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
             subprocess.Popen(
-                "sleep $((RANDOM % 31)); /usr/local/bin/auto-keepalive.sh >/dev/null 2>&1",
+                "sleep $((RANDOM % 31)); /usr/local/bin/auto-keepalive.sh --manual >/dev/null 2>&1",
                 shell=True, executable="/bin/bash"
             )
             return self.send_json(200, {"ok": True})
