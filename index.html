@@ -208,6 +208,14 @@ th{color:var(--muted);font-weight:500}
     <div class="h-alert" id="h_alert">暂无自检告警</div>
   </div>
 
+  <div class="card" style="margin-bottom:14px">
+
+    <div class="card-title"><span style="color:var(--text);font-size:13px;font-weight:600">⚡ CPU 上限熔断记录</span><span>整机 CPU &gt; 70% 自动熔断</span></div>
+
+    <table><thead><tr><th>时间</th><th>当时 P95</th><th>动态阈值</th><th>动作</th><th>详情</th></tr></thead><tbody id="fuse_logs"></tbody></table>
+
+  </div>
+
   <div class="card">
     <div class="card-title"><span style="color:var(--text);font-size:13px;font-weight:600">📜 保活实时干预记录</span><span>/var/log/keepalive-events.jsonl</span></div>
     <div style="overflow-x:auto">
@@ -566,8 +574,33 @@ function renderHealth(h){
 function chgLogPage(delta){
   const total = Math.max(1, Math.ceil(ALL_EVENTS.length / LOG_SIZE));
   LOG_PAGE = Math.max(1, Math.min(total, LOG_PAGE + delta));
+  renderFuseLogs(d.fuse_events);
+  renderFuseLogs((typeof d!=='undefined'&&d&&d.fuse_events)||(typeof lastData!=='undefined'&&lastData&&lastData.fuse_events)||(typeof D!=='undefined'&&D&&D.fuse_events)||[]);
   renderLogs();
 }
+
+
+
+function renderFuseLogs(list){
+
+  const tb = document.getElementById('fuse_logs');
+
+  if(!tb) return;
+
+  const rows = Array.isArray(list) ? list : [];
+
+  if(!rows.length){
+
+    tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted)">暂无熔断跳过记录（整机 CPU 未超过 70% 上限）</td></tr>';
+
+    return;
+
+  }
+
+  tb.innerHTML = rows.map(e => `<tr><td>${e.time||''}</td><td>${e.p95??''}</td><td>${e.target??''}</td><td>${e.action||''}</td><td>${e.detail||''}</td></tr>`).join('');
+
+}
+
 
 function renderLogs(){
   const tb = document.getElementById('logs'), pager = document.getElementById('log_pager');
@@ -665,6 +698,7 @@ async function load(){
   renderHealth(d.health);
 
   ALL_EVENTS = d.events || [];
+  renderFuseLogs((typeof d!=='undefined'&&d&&d.fuse_events)||(typeof lastData!=='undefined'&&lastData&&lastData.fuse_events)||(typeof D!=='undefined'&&D&&D.fuse_events)||[]);
   renderLogs();
 }
 load(); setInterval(load, 2500); testPing();

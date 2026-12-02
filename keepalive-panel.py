@@ -245,8 +245,9 @@ def get_data():
         except Exception:
             pass
 
+    fuse_events = [e for e in events if "熔断" in str(e.get("detail", ""))]
     with LOCK:
-        return {"p95": p95, "samples": len(vals), "recent": vals[-30:], "running": running, "events": events, "health": health, "live": dict(LIVE), "history": list(HISTORY), "geo": dict(GEO)}
+        return {"p95": p95, "samples": len(vals), "recent": vals[-30:], "running": running, "events": events, "fuse_events": fuse_events, "health": health, "live": dict(LIVE), "history": list(HISTORY), "geo": dict(GEO)}
 
 class H(http.server.BaseHTTPRequestHandler):
     def authed(self):
