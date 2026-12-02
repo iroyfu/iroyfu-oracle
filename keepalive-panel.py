@@ -323,6 +323,17 @@ class H(http.server.BaseHTTPRequestHandler):
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
             subprocess.Popen("stress-ng --cpu 1 --timeout 10s >/dev/null 2>&1", shell=True)
             return self.send_json(200, {"ok": True})
+        if self.path == "/api/keepalive-now":
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+            subprocess.Popen(
+                "sleep $((RANDOM % 31)); /usr/local/bin/auto-keepalive.sh >/dev/null 2>&1",
+                shell=True, executable="/bin/bash"
+            )
+            return self.send_json(200, {"ok": True})
+        if self.path == "/api/health-check":
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+            subprocess.call("/usr/local/bin/keepalive-check.sh --cron >/dev/null 2>&1", shell=True)
+            return self.send_json(200, get_data().get("health", {}))
         self.send_response(404); self.end_headers()
 
     def log_message(self, *args): pass
