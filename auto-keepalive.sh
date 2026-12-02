@@ -28,15 +28,25 @@ P95="$(for f in /var/log/sysstat/sa[0-9]*; do [ -f "$f" ] && LC_ALL=C sar -u -f 
 
 [ -z "$P95" ] && P95=0
 
-TARGET=$((20 + RANDOM % 16))
+TARGET=$((21 + RANDOM % 4))
+
+LOAD1="$(awk '{print $1}' /proc/loadavg)"
+
+if awk -v l="$LOAD1" 'BEGIN{exit !(l > 0.7)}'; then
+
+log_event "$P95" "$TARGET" "skip" "当前负载较高(load=${LOAD1})，跳过本轮"
+
+exit 0
+
+fi
 
 if awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(a < b)}'; then
 
-DELAY=$((RANDOM % 600))
+DELAY=$((RANDOM % 480))
 
 MODE=$((RANDOM % 10))
 
-if [ $MODE -lt 5 ]; then MNAME="平缓山峰"; elif [ $MODE -lt 8 ]; then MNAME="间歇双波峰"; else MNAME="偶发高尖峰"; fi
+if [ $MODE -lt 5 ]; then MNAME="平缓山峰"; elif [ $MODE -lt 8 ]; then MNAME="间歇双波峰"; else MNAME="温和波动"; fi
 
 log_event "$P95" "$TARGET" "trigger" "计划 ${DELAY}s 后执行 [${MNAME}]"
 
@@ -44,51 +54,51 @@ sleep "$DELAY"
 
 if [ $MODE -lt 5 ]; then
 
-L1=$((20 + RANDOM % 10)); T1=$((60 + RANDOM % 60))
+L1=$((22 + RANDOM % 6)); T1=$((60 + RANDOM % 30))
 
-L2=$((25 + RANDOM % 14)); T2=$((240 + RANDOM % 180))
+L2=$((28 + RANDOM % 8)); T2=$((150 + RANDOM % 90))
 
-L3=$((15 + RANDOM % 10)); T3=$((60 + RANDOM % 60))
+L3=$((20 + RANDOM % 6)); T3=$((60 + RANDOM % 30))
 
 log_event "$P95" "$TARGET" "run" "平缓山峰(${NCPU}核): ${L1}%(${T1}s) -> ${L2}%(${T2}s) -> ${L3}%(${T3}s)"
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L1 --timeout ${T1}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L1 --timeout ${T1}s >/dev/null 2>&1
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L2 --timeout ${T2}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L2 --timeout ${T2}s >/dev/null 2>&1
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L3 --timeout ${T3}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L3 --timeout ${T3}s >/dev/null 2>&1
 
 elif [ $MODE -lt 8 ]; then
 
-L1=$((30 + RANDOM % 15)); T1=$((90 + RANDOM % 90))
+L1=$((26 + RANDOM % 8)); T1=$((75 + RANDOM % 45))
 
-GAP=$((30 + RANDOM % 60))
+GAP=$((30 + RANDOM % 45))
 
-L2=$((25 + RANDOM % 15)); T2=$((120 + RANDOM % 120))
+L2=$((24 + RANDOM % 8)); T2=$((90 + RANDOM % 60))
 
 log_event "$P95" "$TARGET" "run" "间歇双波峰(${NCPU}核): ${L1}%(${T1}s) -> 休眠${GAP}s -> ${L2}%(${T2}s)"
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L1 --timeout ${T1}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L1 --timeout ${T1}s >/dev/null 2>&1
 
 sleep $GAP
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L2 --timeout ${T2}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L2 --timeout ${T2}s >/dev/null 2>&1
 
 else
 
-L1=$((25 + RANDOM % 10)); T1=$((60 + RANDOM % 60))
+L1=$((24 + RANDOM % 6)); T1=$((60 + RANDOM % 30))
 
-L2=$((50 + RANDOM % 20)); T2=$((90 + RANDOM % 90))
+L2=$((32 + RANDOM % 7)); T2=$((75 + RANDOM % 45))
 
-L3=$((20 + RANDOM % 10)); T3=$((60 + RANDOM % 60))
+L3=$((22 + RANDOM % 6)); T3=$((60 + RANDOM % 30))
 
-log_event "$P95" "$TARGET" "run" "偶发高尖峰(${NCPU}核): ${L1}%(${T1}s) -> ${L2}%(${T2}s) -> ${L3}%(${T3}s)"
+log_event "$P95" "$TARGET" "run" "温和波动(${NCPU}核): ${L1}%(${T1}s) -> ${L2}%(${T2}s) -> ${L3}%(${T3}s)"
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L1 --timeout ${T1}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L1 --timeout ${T1}s >/dev/null 2>&1
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L2 --timeout ${T2}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L2 --timeout ${T2}s >/dev/null 2>&1
 
-/usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L3 --timeout ${T3}s >/dev/null 2>&1
+/usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load $L3 --timeout ${T3}s >/dev/null 2>&1
 
 fi
 
