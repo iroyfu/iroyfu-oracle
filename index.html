@@ -47,6 +47,12 @@ body{margin:0;padding:20px 16px 40px;background:var(--bg);background-image:radia
 .ping-grid.compact{grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:6px}
 .ping-item{background:rgba(2,6,23,.55);border:1px solid var(--border);border-radius:10px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:4px}
 .ping-grid.compact .ping-item{padding:6px 8px;font-size:11.5px}
+.health-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
+@media(max-width:760px){.health-grid{grid-template-columns:repeat(2,1fr)}}
+.h-item{background:rgba(2,6,23,.55);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+.h-lbl{font-size:11px;color:var(--muted);margin-bottom:4px}
+.h-val{font-size:13px;font-weight:600;font-family:ui-monospace,Menlo,monospace}
+.h-alert{margin-top:10px;padding:8px 12px;border-radius:10px;background:rgba(2,6,23,.65);border:1px solid var(--border);font-size:12px;color:var(--muted);font-family:ui-monospace,Menlo,monospace;word-break:break-all}
 table{width:100%;border-collapse:collapse;font-size:12px}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border)}
 th{color:var(--muted);font-weight:500}
@@ -182,6 +188,20 @@ th{color:var(--muted);font-weight:500}
     <div class="ping-grid compact" id="pings">
       <div style="grid-column:1/-1;text-align:center;font-size:12px;color:var(--muted);padding:6px">正在初始化首次全球测速...</div>
     </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-title" style="margin:0">
+      <span style="color:var(--text);font-size:13px;font-weight:600">🩺 保活自检状态</span>
+      <span id="h_checked">上次巡检: --</span>
+    </div>
+    <div class="health-grid">
+      <div class="h-item"><div class="h-lbl">脚本语法</div><div class="h-val" id="h_syntax">--</div></div>
+      <div class="h-item"><div class="h-lbl">脚本同步</div><div class="h-val" id="h_sync">--</div></div>
+      <div class="h-item"><div class="h-lbl">残留锁状态</div><div class="h-val" id="h_lock">--</div></div>
+      <div class="h-item"><div class="h-lbl">距上次事件</div><div class="h-val" id="h_age">--</div></div>
+    </div>
+    <div class="h-alert" id="h_alert">暂无自检告警</div>
   </div>
 
   <div class="card">
@@ -486,6 +506,59 @@ setInterval(()=>{
   else { document.getElementById('ping_cd').textContent = `${PING_CD}s 后刷新`; }
 }, 1000);
 
+function renderHealth(h){
+  const checkedEl = document.getElementById('h_checked');
+  const syntaxEl = document.getElementById('h_syntax');
+  const syncEl = document.getElementById('h_sync');
+  const lockEl = document.getElementById('h_lock');
+  const ageEl = document.getElementById('h_age');
+  const alertEl = document.getElementById('h_alert');
+
+  if(!h || typeof h !== 'object' || !h.checked_at){
+    checkedEl.textContent = '上次巡检: 暂无数据';
+    syntaxEl.textContent = '--'; syntaxEl.style.color = 'var(--muted)';
+    syncEl.textContent = '--'; syncEl.style.color = 'var(--muted)';
+    lockEl.textContent = '--'; lockEl.style.color = 'var(--muted)';
+    ageEl.textContent = '--'; ageEl.style.color = 'var(--muted)';
+    alertEl.textContent = '等待 keepalive-check.sh 输出 /var/log/keepalive-health.json';
+    alertEl.style.color = 'var(--muted)';
+    return;
+  }
+
+  checkedEl.textContent = '上次巡检: ' + h.checked_at;
+
+  const okSyntax = h.syntax_ok === true;
+  syntaxEl.textContent = okSyntax ? 'OK' : '异常';
+  syntaxEl.style.color = okSyntax ? 'var(--green)' : 'var(--rose)';
+
+  const okSync = h.panel_sync !== false;
+  syncEl.textContent = okSync ? '已同步' : '有差异';
+  syncEl.style.color = okSync ? 'var(--green)' : 'var(--amber)';
+
+  const staleLock = h.lock_stale === true;
+  lockEl.textContent = staleLock ? '残留锁' : '正常';
+  lockEl.style.color = staleLock ? 'var(--amber)' : 'var(--green)';
+
+  const age = Number(h.age_sec);
+  if(Number.isFinite(age) && age >= 0){
+    const mins = Math.floor(age / 60);
+    const secs = age % 60;
+    ageEl.textContent = mins > 0 ? `${mins}分${secs}秒` : `${secs}秒`;
+    ageEl.style.color = age > 2700 ? 'var(--amber)' : 'var(--cyan)';
+  } else {
+    ageEl.textContent = '--';
+    ageEl.style.color = 'var(--muted)';
+  }
+
+  if(h.last_alert){
+    alertEl.textContent = h.last_alert;
+    alertEl.style.color = h.last_alert.includes('[ALERT]') ? 'var(--amber)' : 'var(--muted)';
+  } else {
+    alertEl.textContent = '暂无自检告警';
+    alertEl.style.color = 'var(--green)';
+  }
+}
+
 function chgLogPage(delta){
   const total = Math.max(1, Math.ceil(ALL_EVENTS.length / LOG_SIZE));
   LOG_PAGE = Math.max(1, Math.min(total, LOG_PAGE + delta));
@@ -570,6 +643,8 @@ async function load(){
   HIST_DATA = d.history || [];
   renderHistory();
   renderRadarByMode();
+
+  renderHealth(d.health);
 
   ALL_EVENTS = d.events || [];
   renderLogs();
