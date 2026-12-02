@@ -89,3 +89,52 @@ if(n>0) {
 echo "=== 5. 最近自检告警 ==="
 tail -n 5 "$HEALTH_LOG" 2>/dev/null || echo "暂无告警记录"
 fi
+
+
+
+write_health_json() {
+
+local syntax_ok="false" panel_sync="true" lock_stale="false" age_sec=-1 last_alert="" now_str
+
+now_str="$(date '+%Y-%m-%d %H:%M:%S')"
+
+bash -n "$SCRIPT" >/dev/null 2>&1 && syntax_ok="true"
+
+if [ -f "$PANEL_SCRIPT" ] && ! cmp -s "$SCRIPT" "$PANEL_SCRIPT"; then
+
+panel_sync="false"
+
+fi
+
+if [ -f "$LOCK" ] && [ -z "$(fuser "$LOCK" 2>/dev/null | tr -s ' ')" ]; then
+
+lock_stale="true"
+
+fi
+
+if [ -f "$LOG" ] && [ -s "$LOG" ]; then
+
+LAST_TIME=$(tail -n 1 "$LOG" | sed -n 's/.*"time":"\([^"]*\)".*/\1/p')
+
+if [ -n "$LAST_TIME" ]; then
+
+  LAST_EPOCH=$(date -d "$LAST_TIME" +%s 2>/dev/null || echo 0)
+
+  [ "$LAST_EPOCH" -gt 0 ] && age_sec=$(( $(date +%s) - LAST_EPOCH ))
+
+fi
+
+fi
+
+[ -f "$HEALTH_LOG" ] && last_alert=$(tail -n 1 "$HEALTH_LOG" | sed 's/"/\\"/g')
+
+cat <<JSON > /var/log/keepalive-health.json
+
+{"checked_at":"$now_str","syntax_ok":$syntax_ok,"panel_sync":$panel_sync,"lock_stale":$lock_stale,"age_sec":$age_sec,"last_alert":"$last_alert"}
+
+JSON
+
+}
+
+write_health_json
+
