@@ -88,17 +88,126 @@ def read_net_totals():
             rx_b += int(vals[0]); tx_b += int(vals[8])
     return rx_b, tx_b
 
+ALL_PROCS = []
+
+_PREV_PROC_TOT = 0
+
+_PREV_PROC_MAP = {}
+
+_MEM_TOTAL_BYTES = 1
+
+_PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+
+try:
+
+    with open("/proc/meminfo") as _f:
+
+        for _ln in _f:
+
+            if _ln.startswith("MemTotal:"):
+
+                _MEM_TOTAL_BYTES = max(1, int(_ln.split()[1]) * 1024)
+
+                break
+
+except Exception:
+
+    pass
+
+
+
 def read_top_procs():
+
+    global _PREV_PROC_TOT, _PREV_PROC_MAP
+
     try:
-        out = subprocess.check_output("ps -eo comm,%cpu,%mem --sort=-%cpu | head -n 6", shell=True, text=True).strip().splitlines()[1:]
-        res = []
-        for ln in out:
-            p = ln.strip().split()
-            if len(p) >= 3:
-                res.append({"name": p[0][:18], "cpu": p[-2], "mem": p[-1]})
-        return res
+
+        with open("/proc/stat") as f:
+
+            cur_tot = sum(int(x) for x in f.readline().split()[1:8])
+
+        dt_tot = max(1, cur_tot - _PREV_PROC_TOT) if _PREV_PROC_TOT else 1
+
+        cur_map = {}
+
+        rows = []
+
+        for name in os.listdir("/proc"):
+
+            if not name.isdigit():
+
+                continue
+
+            try:
+
+                with open(f"/proc/{name}/stat", "r") as f:
+
+                    st = f.read()
+
+                lpar = st.find("(")
+
+                rpar = st.rfind(")")
+
+                if lpar == -1 or rpar == -1:
+
+                    continue
+
+                comm = st[lpar+1:rpar]
+
+                rest = st[rpar+2:].split()
+
+                if len(rest) < 22:
+
+                    continue
+
+                ticks = int(rest[11]) + int(rest[12])
+
+                rss = int(rest[21])
+
+                cur_map[name] = ticks
+
+                prev_ticks = _PREV_PROC_MAP.get(name)
+
+                if _PREV_PROC_TOT and prev_ticks is not None and ticks >= prev_ticks:
+
+                    cpu = 100.0 * (ticks - prev_ticks) / dt_tot
+
+                else:
+
+                    cpu = 0.0
+
+                mem = 100.0 * (rss * _PAGE_SIZE) / _MEM_TOTAL_BYTES
+
+                rows.append((cpu, mem, int(name), comm))
+
+            except Exception:
+
+                continue
+
+        _PREV_PROC_TOT = cur_tot
+
+        _PREV_PROC_MAP = cur_map
+
+        rows.sort(key=lambda x: (x[0], x[1]), reverse=True)
+
+        full = [
+
+            {"pid": pid, "name": comm[:24], "cpu": f"{cpu:.1f}", "mem": f"{mem:.1f}"}
+
+            for cpu, mem, pid, comm in rows
+
+        ]
+
+        with LOCK:
+
+            ALL_PROCS[:] = full
+
+        return [{"name": x["name"][:18], "cpu": x["cpu"], "mem": x["mem"]} for x in full[:5]]
+
     except Exception:
+
         return []
+
 
 def check_services():
     names = ["sing-box", "xray", "v2ray", "caddy", "nginx"]
@@ -392,6 +501,170 @@ class H(http.server.BaseHTTPRequestHandler):
                     pass
 
             return self.send_json(200, {"ok": True, "active": active})
+
+        if self.path.startswith("/api/procs"):
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            from urllib.parse import urlparse, parse_qs
+
+            q = parse_qs(urlparse(self.path).query)
+
+            lim = (q.get("limit") or ["20"])[0].strip().lower()
+
+            with LOCK:
+
+                total = len(ALL_PROCS)
+
+                if lim == "all":
+
+                    res = list(ALL_PROCS)
+
+                else:
+
+                    try: n = max(1, int(lim))
+
+                    except Exception: n = 20
+
+                    res = ALL_PROCS[:n]
+
+            return self.send_json(200, {"ok": True, "total": total, "procs": res})
+
+        if self.path.startswith("/api/metrics/history"):
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            from urllib.parse import urlparse, parse_qs
+
+            q = parse_qs(urlparse(self.path).query)
+
+            try: mins = max(15, min(10080, int((q.get("mins") or ["60"])[0])))
+
+            except Exception: mins = 60
+
+            pts = []
+
+            if os.path.exists(METRICS_LOG):
+
+                try:
+
+                    with open(METRICS_LOG, encoding="utf-8") as f:
+
+                        lines = f.read().splitlines()[-mins:]
+
+                    for ln in lines:
+
+                        try: pts.append(json.loads(ln))
+
+                        except Exception: pass
+
+                except Exception: pass
+
+            if len(pts) > 80:
+
+                step = len(pts) / 80.0
+
+                ds = []
+
+                for i in range(80):
+
+                    chunk = pts[int(i*step):max(int(i*step)+1, int((i+1)*step))]
+
+                    if not chunk: continue
+
+                    ds.append({
+
+                        "t": chunk[-1].get("t", ""),
+
+                        "cpu": round(sum(x.get("cpu", 0) for x in chunk)/len(chunk), 1),
+
+                        "mem": round(sum(x.get("mem", 0) for x in chunk)/len(chunk), 1),
+
+                        "rx": round(sum(x.get("rx", 0) for x in chunk)/len(chunk), 1),
+
+                        "tx": round(sum(x.get("tx", 0) for x in chunk)/len(chunk), 1),
+
+                    })
+
+                pts = ds
+
+            return self.send_json(200, {"ok": True, "points": pts})
+
+        if self.path.startswith("/api/p95"):
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            import glob, re as _re
+
+            from urllib.parse import urlparse, parse_qs
+
+            q = parse_qs(urlparse(self.path).query)
+
+            try: days = int((q.get("days") or ["7"])[0])
+
+            except Exception: days = 7
+
+            days = 1 if days <= 1 else (3 if days <= 3 else 7)
+
+            vals = []
+
+            try:
+
+                files = sorted(glob.glob("/var/log/sysstat/sa[0-9][0-9]"), key=os.path.getmtime)
+
+                cutoff = time.time() - (days + 1) * 86400
+
+                files = [fp for fp in files if os.path.getmtime(fp) >= cutoff]
+
+                for fp in files:
+
+                    out = subprocess.check_output(f"LC_ALL=C sar -u -f {fp} 2>/dev/null || true", shell=True, text=True)
+
+                    for ln in out.splitlines():
+
+                        if _re.match(r"^\d{2}:\d{2}:\d{2}\s+", ln) and "all" in ln:
+
+                            parts = ln.split()
+
+                            try:
+
+                                idle = float(parts[-1])
+
+                                vals.append(round(max(0.0, min(100.0, 100.0 - idle)), 2))
+
+                            except Exception: pass
+
+            except Exception: pass
+
+            max_pts = days * 144
+
+            if len(vals) > max_pts:
+
+                vals = vals[-max_pts:]
+
+            if vals:
+
+                sv = sorted(vals)
+
+                p95 = sv[min(len(sv)-1, int(len(sv) * 0.95))]
+
+            else:
+
+                p95 = 0.0
+
+            bars = vals
+
+            step_mins = 10
+
+            if len(vals) > 72:
+
+                step = len(vals) / 72.0
+
+                bars = [round(sum(vals[int(i*step):max(int(i*step)+1, int((i+1)*step))])/max(1, len(vals[int(i*step):max(int(i*step)+1, int((i+1)*step))])), 2) for i in range(72)]
+
+                step_mins = round(10 * step)
+
+            return self.send_json(200, {"ok": True, "days": days, "p95": p95, "samples": len(vals), "bars": bars, "step_mins": step_mins})
 
         if self.path == "/api/data":
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
