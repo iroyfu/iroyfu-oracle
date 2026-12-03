@@ -132,6 +132,24 @@ th{color:var(--muted);font-weight:500}
             </div>
             <span id="cores" style="font-size:11px">--</span>
           </div>
+          <div class="seg" id="tel_range_seg" style="margin:4px 0 6px;flex-wrap:wrap">
+
+            <button class="active" onclick="setTelRange(0,this)">实时</button>
+
+            <button onclick="setTelRange(15,this)">15m</button>
+
+            <button onclick="setTelRange(30,this)">30m</button>
+
+            <button onclick="setTelRange(60,this)">60m</button>
+
+            <button onclick="setTelRange(1440,this)">24h</button>
+
+            <button onclick="setTelRange(4320,this)">3天</button>
+
+            <button onclick="setTelRange(10080,this)">7天</button>
+
+          </div>
+
           <div class="svg-wrap" id="spark_wrap">
             <svg id="spark" viewBox="0 0 340 105" width="100%" height="105"></svg>
             <div class="tip" id="spark_tip"></div>
@@ -139,45 +157,58 @@ th{color:var(--muted);font-weight:500}
           <div style="font-size:11px;color:var(--muted);margin-top:4px" id="mem_detail">RAM: -- / -- MB</div>
         </div>
         <div class="chart-box">
-          <div class="card-title"><span>Top 5 活跃进程</span><span>CPU / MEM</span></div>
+          <div class="card-title"><span>Top 5 活跃进程</span><span style="display:flex;align-items:center;gap:8px"><span>CPU / MEM</span><button class="ka-det-btn" id="proc-det-btn" style="padding:1px 8px;font-size:11px">详情</button></span></div>
           <div class="proc-list" id="procs"></div>
         </div>
       </div>
     </div>
   </div>
 
-  <div class="grid2">
-    <div class="card">
-      <div class="card-title"><span>近 7 天真实 CPU P95 (安全线 ≥ 20%)</span><span id="cnt">0 点</span></div>
-      <div style="display:flex;align-items:baseline;gap:12px;margin-bottom:6px">
-        <div id="p95" style="font-size:28px;font-weight:700">--%</div>
-        <div id="st" style="font-size:12px">读取中...</div>
-      </div>
-      <div class="svg-wrap">
-        <svg id="p95_svg" viewBox="0 0 380 105" width="100%" height="105"></svg>
-        <div class="tip" id="p95_tip"></div>
-      </div>
-    </div>
+  <div class="grid2" style="grid-template-columns:1fr">
 
     <div class="card">
+
       <div class="card-title">
-        <div class="seg" id="metric_seg">
-          <button class="active" onclick="setMetric('cpu',this)">CPU</button>
-          <button onclick="setMetric('mem',this)">内存</button>
-          <button onclick="setMetric('net',this)">网络</button>
+
+        <span id="p95_title">近 7 天真实 CPU P95 (安全线 ≥ 20%)</span>
+
+        <div style="display:flex;align-items:center;gap:10px">
+
+          <div class="seg" id="p95_seg">
+
+            <button onclick="setP95Days(1,this)">24h</button>
+
+            <button onclick="setP95Days(3,this)">3天</button>
+
+            <button class="active" onclick="setP95Days(7,this)">7天</button>
+
+          </div>
+
+          <span id="cnt">0 点</span>
+
         </div>
-        <div class="seg" id="range_seg">
-          <button onclick="setRange(15,this)">15m</button>
-          <button class="active" onclick="setRange(60,this)">1h</button>
-          <button onclick="setRange(180,this)">3h</button>
-          <button onclick="setRange(360,this)">6h</button>
-        </div>
+
       </div>
-      <div class="svg-wrap" id="hist_wrap">
-        <svg id="hist_svg" viewBox="0 0 480 135" width="100%" height="135"></svg>
-        <div class="tip" id="hist_tip"></div>
+
+      <div style="display:flex;align-items:baseline;gap:12px;margin-bottom:6px">
+
+        <div id="p95" style="font-size:28px;font-weight:700">--%</div>
+
+        <div id="st" style="font-size:12px">读取中...</div>
+
       </div>
+
+      <div class="svg-wrap">
+
+        <svg id="p95_svg" viewBox="0 0 860 132" width="100%" height="132"></svg>
+
+        <div class="tip" id="p95_tip"></div>
+
+      </div>
+
     </div>
+
+  </div>
   </div>
 
   </div>
@@ -2351,4 +2382,526 @@ load(); setInterval(load, 2500); testPing();
 </script>
 
 <!-- KA_DETAIL_MODAL_END -->
+<!-- PROC_MODAL_START -->
+
+<style>
+
+#proc-modal-mask{position:fixed;inset:0;background:rgba(2,6,23,.72);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:9999;padding:16px}
+
+#proc-modal-mask.show{display:flex}
+
+.proc-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+
+.proc-fbtn{background:rgba(30,41,59,.8);color:#94a3b8;border:1px solid rgba(148,163,184,.2);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;transition:.15s}
+
+.proc-fbtn:hover{color:#e2e8f0;border-color:rgba(56,189,248,.4)}
+
+.proc-fbtn.active{background:rgba(56,189,248,.18);color:#38bdf8;border-color:rgba(56,189,248,.5);font-weight:600}
+
+.proc-tbl-wrap{max-height:60vh;overflow:auto;border:1px solid rgba(148,163,184,.15);border-radius:10px}
+
+.proc-tbl{width:100%;border-collapse:collapse;font-size:12px}
+
+.proc-tbl th{position:sticky;top:0;background:#0f172a;color:#94a3b8;text-align:left;padding:8px 10px;border-bottom:1px solid rgba(148,163,184,.15);font-weight:600}
+
+.proc-tbl td{padding:7px 10px;border-bottom:1px solid rgba(148,163,184,.08);color:#e2e8f0;font-family:monospace}
+
+.proc-tbl tr:hover td{background:rgba(30,41,59,.5)}
+
+</style>
+
+<div id="proc-modal-mask" onclick="if(event.target===this)window._closeProcModal()">
+
+  <div class="ka-modal" style="width:min(720px,96vw)">
+
+    <div class="ka-m-head">
+
+      <div class="ka-m-title"><span>活跃进程实时详情</span><span id="proc-meta-cnt" style="font-size:12px;color:#94a3b8;font-weight:400">加载中...</span></div>
+
+      <button class="ka-m-close" onclick="window._closeProcModal()">关闭</button>
+
+    </div>
+
+    <div class="proc-filters" id="proc-filters">
+
+      <button class="proc-fbtn" data-lim="10">Top 10</button>
+
+      <button class="proc-fbtn active" data-lim="20">Top 20</button>
+
+      <button class="proc-fbtn" data-lim="50">Top 50</button>
+
+      <button class="proc-fbtn" data-lim="100">Top 100</button>
+
+      <button class="proc-fbtn" data-lim="200">Top 200</button>
+
+      <button class="proc-fbtn" data-lim="all">全部 (All)</button>
+
+      <span style="margin-left:auto;font-size:11px;color:#34d399">● 每 2 秒实时刷新</span>
+
+    </div>
+
+    <div class="proc-tbl-wrap">
+
+      <table class="proc-tbl">
+
+        <thead><tr><th style="width:48px">#</th><th style="width:80px">PID</th><th>进程名</th><th style="width:100px">实时 CPU%</th><th style="width:90px">内存 %</th></tr></thead>
+
+        <tbody id="proc-modal-tbody"></tbody>
+
+      </table>
+
+    </div>
+
+  </div>
+
+</div>
+
+<script>
+
+(function(){
+
+  let curLim = '20';
+
+  let timer = null;
+
+  async function loadProcs(){
+
+    if(!document.getElementById('proc-modal-mask').classList.contains('show')) return;
+
+    try {
+
+      const r = await fetch('/api/procs?limit=' + encodeURIComponent(curLim));
+
+      const j = await r.json();
+
+      if(!j.ok) return;
+
+      document.getElementById('proc-meta-cnt').textContent = `显示 ${j.procs.length} / 共 ${j.total} 个进程`;
+
+      document.getElementById('proc-modal-tbody').innerHTML = j.procs.map((p, i) => {
+
+        const cpuNum = parseFloat(p.cpu) || 0;
+
+        const cCol = cpuNum >= 20 ? '#fb7185' : (cpuNum >= 5 ? '#fbbf24' : '#38bdf8');
+
+        return `<tr><td style="color:#64748b">${i+1}</td><td style="color:#94a3b8">${p.pid}</td><td style="font-family:inherit;font-weight:500">${p.name}</td><td style="color:${cCol};font-weight:600">${p.cpu}%</td><td>${p.mem}%</td></tr>`;
+
+      }).join('');
+
+    } catch(e){}
+
+  }
+
+  window._closeProcModal = function(){
+
+    document.getElementById('proc-modal-mask').classList.remove('show');
+
+    if(timer){ clearInterval(timer); timer = null; }
+
+  };
+
+  document.getElementById('proc-filters').addEventListener('click', e => {
+
+    const btn = e.target.closest('.proc-fbtn');
+
+    if(!btn) return;
+
+    curLim = btn.dataset.lim;
+
+    document.querySelectorAll('#proc-filters .proc-fbtn').forEach(b => b.classList.toggle('active', b === btn));
+
+    loadProcs();
+
+  });
+
+  const openBtn = document.getElementById('proc-det-btn');
+
+  if(openBtn){
+
+    openBtn.onclick = () => {
+
+      document.getElementById('proc-modal-mask').classList.add('show');
+
+      loadProcs();
+
+      if(timer) clearInterval(timer);
+
+      timer = setInterval(loadProcs, 2000);
+
+    };
+
+  }
+
+})();
+
+</script>
+
+<!-- PROC_MODAL_END -->
+<!-- MERGED_CHARTS_START -->
+
+<script>
+
+(function(){
+
+  window.TEL_RANGE = 0;
+
+  window.TEL_HIST_PTS = [];
+
+  window.P95_DAYS = 7;
+
+  window.P95_STEP_MINS = 10;
+
+
+
+  window.setTelRange = async function(mins, btn){
+
+    window.TEL_RANGE = mins;
+
+    document.querySelectorAll('#tel_range_seg button').forEach(b => b.classList.toggle('active', b === btn));
+
+    if(mins > 0){
+
+      try {
+
+        const r = await fetch('/api/metrics/history?mins=' + mins);
+
+        const j = await r.json();
+
+        if(j.ok) window.TEL_HIST_PTS = j.points || [];
+
+      } catch(e){}
+
+    }
+
+    renderLive();
+
+  };
+
+
+
+  window._P95_CACHE = null;
+
+  window._applyP95Cache = function(){
+
+    const c = window._P95_CACHE;
+
+    if(!c) return;
+
+    const pEl = document.getElementById('p95');
+
+    if(pEl){
+
+      pEl.textContent = c.p95.toFixed(2) + '%';
+
+      pEl.style.color = c.p95 >= 20 ? 'var(--green)' : 'var(--amber)';
+
+    }
+
+    const cntEl = document.getElementById('cnt');
+
+    if(cntEl) cntEl.textContent = c.samples + ' 个采样点';
+
+    window._drawP95Bars(c.bars, c.p95);
+
+  };
+
+
+
+  window.setP95Days = async function(days, btn){
+
+    window.P95_DAYS = days;
+
+    document.querySelectorAll('#p95_seg button').forEach(b => b.classList.toggle('active', b === btn));
+
+    const lbl = days === 1 ? '近 24 小时' : `近 ${days} 天`;
+
+    const tEl = document.getElementById('p95_title');
+
+    if(tEl) tEl.textContent = `${lbl}真实 CPU P95 (安全线 ≥ 20%)`;
+
+    try {
+
+      const r = await fetch('/api/p95?days=' + days);
+
+      const j = await r.json();
+
+      if(j.ok){
+
+        window.P95_STEP_MINS = j.step_mins || 10;
+
+        window._P95_CACHE = j;
+
+        window._applyP95Cache();
+
+      }
+
+    } catch(e){}
+
+  };
+
+
+
+  const _origRenderLive = window.renderLive;
+
+  window.renderLive = function(){
+
+    if(!window.TEL_RANGE){
+
+      if(typeof _origRenderLive === 'function') _origRenderLive();
+
+      return;
+
+    }
+
+    const pts = window.TEL_HIST_PTS || [];
+
+    const cfg = {
+
+      cpu: {color:'#38bdf8', isPct:true, map: x=>({t:x.t, v:x.cpu, tip:`${x.t} · CPU ${x.cpu}%`})},
+
+      mem: {color:'#a78bfa', isPct:true, map: x=>({t:x.t, v:x.mem, tip:`${x.t} · 内存 ${x.mem}%`})},
+
+      net: {color:'#34d399', isPct:false, map: x=>({t:x.t, v:x.rx+x.tx, tip:`${x.t} · ↓${fmt(x.rx)} ↑${fmt(x.tx)}`})}
+
+    }[window.CUR_LIVE || 'cpu'];
+
+    renderLineChart('spark', 'spark_tip', pts.map(cfg.map), {w:340, h:105, color:cfg.color, isPct:cfg.isPct});
+
+    if(window.TEL_RANGE >= 1440 && pts.length > 2){
+
+      const svg = document.getElementById('spark');
+
+      const lines = Array.from(svg.querySelectorAll('line'));
+
+      let x1 = 34, x2 = 332, yTop = 12, yBot = 86;
+
+      if(lines.length){
+
+        const xs = lines.map(l => [+l.getAttribute('x1'), +l.getAttribute('x2')]).filter(a => a[1] > a[0]);
+
+        if(xs.length){ x1 = xs[0][0]; x2 = xs[0][1]; }
+
+        const ys = lines.map(l => +l.getAttribute('y1')).filter(v => !isNaN(v));
+
+        if(ys.length){ yTop = Math.min(...ys); yBot = Math.max(...ys); }
+
+      }
+
+      const toMin = t => { const m = String(t||'').match(/(\d{1,2}):(\d{2})/); return m ? (+m[1]*60 + +m[2]) : -1; };
+
+      const cross = [];
+
+      for(let i = 1; i < pts.length; i++){
+
+        const pm = toMin(pts[i-1].t), cm = toMin(pts[i].t);
+
+        if(pm >= 0 && cm >= 0 && cm < pm - 60) cross.push(i);
+
+      }
+
+      if(cross.length){
+
+        const nowBjt = Date.now() + 8 * 3600000;
+
+        let extra = '';
+
+        cross.forEach((idx, k) => {
+
+          const x = x1 + (idx / (pts.length - 1)) * (x2 - x1);
+
+          const daysBack = cross.length - 1 - k;
+
+          const d = new Date(nowBjt - daysBack * 86400000);
+
+          const lbl = `${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+
+          extra += `<line x1="${x.toFixed(1)}" y1="${yTop}" x2="${x.toFixed(1)}" y2="${yBot}" stroke="rgba(251,191,36,0.42)" stroke-dasharray="3 3" stroke-width="1"/>`;
+
+          extra += `<text x="${(x+3).toFixed(1)}" y="${yTop+9}" fill="#fbbf24" font-size="8.5" opacity="0.85">${lbl}</text>`;
+
+        });
+
+        svg.insertAdjacentHTML('beforeend', extra);
+
+      }
+
+    }
+
+  };
+
+
+
+  window.renderHistory = function(){
+
+    if(window.TEL_RANGE > 0){
+
+      fetch('/api/metrics/history?mins=' + window.TEL_RANGE).then(r=>r.json()).then(j=>{
+
+        if(j.ok){ window.TEL_HIST_PTS = j.points || []; renderLive(); }
+
+      }).catch(()=>{});
+
+    }
+
+  };
+
+
+
+  window.renderP95Chart = function(arr, curP95){
+
+    if(window._P95_CACHE){
+
+      window._applyP95Cache();
+
+      return;
+
+    }
+
+    window._drawP95Bars(arr, curP95);
+
+  };
+
+  window._drawP95Bars = function(arr, curP95){
+
+    const svg = document.getElementById('p95_svg'), tip = document.getElementById('p95_tip');
+
+    if(!svg) return;
+
+    const W = 860, H = 132, padL = 38, padR = 12, padT = 18, padB = 24;
+
+    const cw = W - padL - padR, ch = H - padT - padB;
+
+    if(!arr || !arr.length){
+
+      svg.innerHTML = `<text x="${W/2}" y="${H/2}" fill="#64748b" font-size="12" text-anchor="middle">等待 sysstat 采样...</text>`;
+
+      return;
+
+    }
+
+    const maxV = Math.max(25, ...arr, curP95);
+
+    const yMax = Math.min(100, Math.ceil((maxV * 1.15) / 5) * 5);
+
+    const gy = v => padT + ch - (Math.min(v, yMax) / yMax) * ch;
+
+    let html = '';
+
+    [0, 20, yMax].forEach(val => {
+
+      const y = gy(val), isSafe = val === 20;
+
+      html += `<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="${isSafe?'rgba(52,211,153,0.5)':'rgba(255,255,255,0.06)'}" stroke-dasharray="${isSafe?'4 3':'3 3'}" stroke-width="${isSafe?1.2:1}"/>`;
+
+      html += `<text x="${padL-6}" y="${y+3}" fill="${isSafe?'#34d399':'#64748b'}" font-size="10" text-anchor="end">${val}%</text>`;
+
+    });
+
+    const gap = 3, bw = Math.max(4, (cw - gap * (arr.length - 1)) / arr.length);
+
+    arr.forEach((v, i) => {
+
+      const x = padL + i * (bw + gap);
+
+      const y = gy(v), h = Math.max(3, padT + ch - y);
+
+      const fill = v >= 20 ? '#34d399' : '#38bdf8';
+
+      html += `<rect class="pbar-r" data-i="${i}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}" opacity="0.88" style="cursor:pointer"/>`;
+
+    });
+
+    html += `<text x="${W-padR}" y="${gy(20)-4}" fill="#34d399" font-size="9.5" text-anchor="end">20% 安全线</text>`;
+
+    const stepM = window.P95_STEP_MINS || 10;
+
+    const totalM = (arr.length - 1) * stepM;
+
+    const fmtAgo = m => m <= 0 ? '现在' : (m >= 1440 ? `-${(m/1440).toFixed(1)}天` : (m >= 60 ? `-${(m/60).toFixed(1)}小时` : `-${m}分钟`));
+
+    html += `<text x="${padL}" y="${H-6}" fill="#64748b" font-size="9.5" text-anchor="start">${fmtAgo(totalM)}</text>`;
+
+    html += `<text x="${padL + cw/2}" y="${H-6}" fill="#64748b" font-size="9.5" text-anchor="middle">${fmtAgo(Math.round(totalM/2))}（每柱约 ${stepM} 分钟）</text>`;
+
+    html += `<text x="${W-padR}" y="${H-6}" fill="#64748b" font-size="9.5" text-anchor="end">现在</text>`;
+
+    if(arr.length > 2){
+
+      const nowMs = Date.now();
+
+      const bjtDay = ms => {
+
+        const d = new Date(ms + 8 * 3600000);
+
+        return `${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+
+      };
+
+      let prevDay = bjtDay(nowMs - (arr.length - 1) * stepM * 60000);
+
+      for(let i = 1; i < arr.length; i++){
+
+        const curDay = bjtDay(nowMs - (arr.length - 1 - i) * stepM * 60000);
+
+        if(curDay !== prevDay){
+
+          const x = padL + i * (bw + gap) - gap / 2;
+
+          html += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${padT+ch}" stroke="rgba(251,191,36,0.45)" stroke-dasharray="3 3" stroke-width="1.1"/>`;
+
+          html += `<text x="${(x+4).toFixed(1)}" y="${padT+9}" fill="#fbbf24" font-size="9" opacity="0.9">${curDay} 00:00</text>`;
+
+          prevDay = curDay;
+
+        }
+
+      }
+
+    }
+
+    svg.innerHTML = html;
+
+    svg.onmousemove = e => {
+
+      const r = e.target.closest('.pbar-r');
+
+      if(!r){ tip.style.opacity = 0; return; }
+
+      const i = +r.dataset.i, v = arr[i], minsAgo = (arr.length - 1 - i) * (window.P95_STEP_MINS || 10);
+
+      const tStr = minsAgo === 0 ? '最近一次' : (minsAgo >= 1440 ? `${(minsAgo/1440).toFixed(1)}天前` : (minsAgo >= 60 ? `${(minsAgo/60).toFixed(1)}小时前` : `${minsAgo}分钟前`));
+
+      tip.textContent = `${tStr} · CPU ${v.toFixed(2)}%`;
+
+      tip.style.opacity = 1;
+
+    };
+
+    svg.onmouseleave = () => { tip.style.opacity = 0; };
+
+  };
+
+
+
+  setTimeout(() => {
+
+    const activeBtn = document.querySelector('#p95_seg button.active');
+
+    if(activeBtn) window.setP95Days(7, activeBtn);
+
+  }, 600);
+
+  setInterval(() => {
+
+    const activeBtn = document.querySelector('#p95_seg button.active');
+
+    if(activeBtn) window.setP95Days(window.P95_DAYS || 7, activeBtn);
+
+  }, 60000);
+
+})();
+
+</script>
+
+<!-- MERGED_CHARTS_END -->
 </body></html>
