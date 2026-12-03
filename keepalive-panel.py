@@ -271,6 +271,22 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/api/keepalive/config":
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            try:
+
+                with open("/opt/roy-panel/keepalive-config.json", "r", encoding="utf-8") as f:
+
+                    cfg = json.load(f)
+
+            except Exception:
+
+                cfg = {}
+
+            return self.send_json(200, {"ok": True, "config": cfg})
+
         if self.path == "/api/data":
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
             return self.send_json(200, get_data())
