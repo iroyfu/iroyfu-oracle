@@ -173,7 +173,7 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
   else
 
-    DELAY=$((RANDOM % 480))
+    DELAY=$((RANDOM % 1200))
 
   fi
 
