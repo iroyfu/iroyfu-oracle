@@ -91,11 +91,7 @@ get_cpu_usage() {
 
   read -r _ u2 n2 s2 i2 io2 ir2 si2 st2 _ < /proc/stat
 
-  awk -v t1="$((u1+n1+s1+i1+io1+ir1+si1+st1))" -v id1="$((i1+io1))" \
-
-      -v t2="$((u2+n2+s2+i2+io2+ir2+si2+st2))" -v id2="$((i2+io2))" \
-
-      'BEGIN{dt=t2-t1; di=id2-id1; if(dt<=0) print 0; else printf "%.1f", (dt-di)*100/dt}'
+  awk -v t1="$((u1+n1+s1+i1+io1+ir1+si1+st1))" -v id1="$((i1+io1))" -v t2="$((u2+n2+s2+i2+io2+ir2+si2+st2))" -v id2="$((i2+io2))" 'BEGIN{dt=t2-t1; di=id2-id1; if(dt<=0) print 0; else printf "%.1f", (dt-di)*100/dt}'
 
 }
 
@@ -117,7 +113,7 @@ guard_system() {
 
   if awk -v c="$cur_cpu" -v m="$STOP_CPU" 'BEGIN{exit !(c > m)}'; then
 
-    log_event "$1" "$2" "skip" "当前整机CPU(${cur_cpu}%)超过上限(${STOP_CPU}%)，熔断跳过"
+    log_event "$1" "$2" "skip" "[跳过-CPU熔断] 当前整机CPU(${cur_cpu}%)超过上限(${STOP_CPU}%)"
 
     exit 0
 
@@ -127,7 +123,7 @@ guard_system() {
 
   if awk -v c="$cur_mem" -v m="$STOP_MEM" 'BEGIN{exit !(c > m)}'; then
 
-    log_event "$1" "$2" "skip" "当前内存(${cur_mem}%)超过上限(${STOP_MEM}%)，熔断跳过"
+    log_event "$1" "$2" "skip" "[跳过-内存熔断] 当前内存(${cur_mem}%)超过上限(${STOP_MEM}%)"
 
     exit 0
 
@@ -137,7 +133,7 @@ guard_system() {
 
   if awk -v l="$cur_load" -v m="$STOP_LOAD" 'BEGIN{exit !(l > m)}'; then
 
-    log_event "$1" "$2" "skip" "当前负载(${cur_load})超过上限(${STOP_LOAD})，熔断跳过"
+    log_event "$1" "$2" "skip" "[跳过-负载熔断] 当前负载(${cur_load})超过上限(${STOP_LOAD})"
 
     exit 0
 
@@ -147,7 +143,7 @@ guard_system() {
 
 
 
-[ "$PAUSED" -eq 1 ] && [ "$MODE_TAG" = "[自动]" ] && exit 0
+[ "$PAUSED" -eq 1 ] && [ "$MODE_TAG" = "[自动]" ] && { log_event 0 0 "skip" "[跳过-暂停] 面板已开启暂停保活"; exit 0; }
 
 
 
@@ -381,7 +377,7 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
 else
 
-  log_event "$P95" "$TARGET" "skip" "P95 已达标，本轮跳过"
+  log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近7天P95(${P95}%)已达动态阈值(${TARGET}%)"
 
 fi
 
