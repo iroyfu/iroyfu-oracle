@@ -324,6 +324,117 @@ threading.Thread(target=telemetry_loop, daemon=True).start()
 LOGIN_HTML = open(os.path.join(BASE, "login.html"), encoding="utf-8").read()
 HTML = open(os.path.join(BASE, "index.html"), encoding="utf-8").read()
 
+
+
+def _build_event_sessions(events_log):
+
+    sessions = []
+
+    if not os.path.exists(events_log):
+
+        return sessions
+
+    raw_items = []
+
+    with open(events_log, encoding="utf-8") as ef:
+
+        for ln in ef.readlines()[-200:]:
+
+            try:
+
+                obj = json.loads(ln)
+
+                if isinstance(obj, dict):
+
+                    raw_items.append(obj)
+
+            except Exception:
+
+                pass
+
+    grouped = {}
+
+    order = []
+
+    cur_legacy_rid = None
+
+    for idx, it in enumerate(raw_items):
+
+        act = it.get("action", "")
+
+        rid = it.get("run_id")
+
+        if not rid:
+
+            if act == "trigger" or cur_legacy_rid is None:
+
+                cur_legacy_rid = f"leg_{it.get('time','')}_{idx}"
+
+            rid = cur_legacy_rid
+
+            if act in ("done", "stop", "skip", "heartbeat"):
+
+                cur_legacy_rid = None
+
+        if rid not in grouped:
+
+            grouped[rid] = {"run_id": rid, "start_time": it.get("time", ""), "items": []}
+
+            order.append(rid)
+
+        grouped[rid]["items"].append(it)
+
+    for rid in reversed(order[-25:]):
+
+        g = grouped[rid]
+
+        acts = [x.get("action", "") for x in g["items"]]
+
+        st = (
+
+            "done" if "done" in acts
+
+            else "stop" if "stop" in acts
+
+            else "run" if "run" in acts
+
+            else "skip" if "skip" in acts
+
+            else "trigger" if "trigger" in acts
+
+            else "heartbeat"
+
+        )
+
+        last_it = g["items"][-1]
+
+        first_it = g["items"][0]
+
+        sessions.append({
+
+            "run_id": rid,
+
+            "time": g["start_time"],
+
+            "end_time": last_it.get("time", ""),
+
+            "status": st,
+
+            "p95": last_it.get("p95", 0),
+
+            "target": last_it.get("target", 0),
+
+            "summary": first_it.get("detail") or last_it.get("detail", ""),
+
+            "count": len(g["items"]),
+
+            "items": g["items"]
+
+        })
+
+    return sessions
+
+
 def get_data():
     cmd = "for f in /var/log/sysstat/sa[0-9]*; do [ -f \"$f\" ] && LC_ALL=C sar -u -f \"$f\" 2>/dev/null; done | awk '($2==\"all\" || $3==\"all\") && $1!=\"Average:\" {print 100 - $NF}'"
     out = subprocess.check_output(cmd, shell=True, text=True).strip().splitlines()
@@ -356,7 +467,8 @@ def get_data():
 
     fuse_events = [e for e in events if "熔断" in str(e.get("detail", ""))]
     with LOCK:
-        return {"p95": p95, "samples": len(vals), "recent": vals[-30:], "running": running, "events": events, "fuse_events": fuse_events, "health": health, "live": dict(LIVE), "history": list(HISTORY), "geo": dict(GEO)}
+        event_sessions = _build_event_sessions(EVENTS_LOG)
+        return {"p95": p95, "samples": len(vals), "recent": vals[-30:], "running": running, "events": events, "event_sessions": event_sessions, "fuse_events": fuse_events, "health": health, "live": dict(LIVE), "history": list(HISTORY), "geo": dict(GEO)}
 
 class H(http.server.BaseHTTPRequestHandler):
     def authed(self):

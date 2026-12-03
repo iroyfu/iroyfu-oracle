@@ -737,6 +737,7 @@ async function load(){
   renderHealth(d.health);
 
   ALL_EVENTS = d.events || [];
+  if(typeof window._renderEventSessions==='function' && Array.isArray(d.event_sessions)) window._renderEventSessions(d.event_sessions);
   renderFuseLogs((typeof d!=='undefined'&&d&&d.fuse_events)||(typeof lastData!=='undefined'&&lastData&&lastData.fuse_events)||(typeof D!=='undefined'&&D&&D.fuse_events)||[]);
   renderLogs();
 }
@@ -2904,4 +2905,195 @@ load(); setInterval(load, 2500); testPing();
 </script>
 
 <!-- MERGED_CHARTS_END -->
+
+
+<!-- EVENT_SESSIONS_START -->
+
+<style>
+
+#ev-session-bar{display:flex;align-items:center;gap:8px;margin:8px 0 6px;flex-wrap:wrap}
+
+.ev-vbtn{background:rgba(30,41,59,.88);color:#cbd5e1;border:1px solid rgba(148,163,184,.28);border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer}
+
+.ev-vbtn.active{background:rgba(56,189,248,.22);color:#38bdf8;border-color:rgba(56,189,248,.65);font-weight:600}
+
+#ev-session-box{display:none;flex-direction:column;gap:8px;max-height:420px;overflow:auto;margin-top:6px}
+
+#ev-session-box.show{display:flex}
+
+.ev-proj{border:1px solid rgba(148,163,184,.18);background:rgba(15,23,42,.7);border-radius:8px;padding:8px 10px}
+
+.ev-proj-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;cursor:pointer}
+
+.ev-proj-tag{font-size:10px;padding:1px 6px;border-radius:4px;font-weight:600}
+
+.ev-proj-body{display:none;margin-top:6px;padding-top:6px;border-top:1px dashed rgba(148,163,184,.16);font-size:11px;color:#cbd5e1}
+
+.ev-proj.open .ev-proj-body{display:block}
+
+.ev-sub-row{padding:3px 0;display:flex;gap:8px;align-items:baseline}
+
+</style>
+
+<script>
+
+(function(){
+
+  let viewMode = 'session';
+
+  function tagStyle(st){
+
+    if(st==='done') return 'background:rgba(52,211,153,.18);color:#34d399';
+
+    if(st==='run') return 'background:rgba(56,189,248,.18);color:#38bdf8';
+
+    if(st==='stop') return 'background:rgba(251,113,133,.18);color:#fb7185';
+
+    if(st==='skip') return 'background:rgba(251,191,36,.18);color:#fbbf24';
+
+    return 'background:rgba(148,163,184,.18);color:#94a3b8';
+
+  }
+
+  function getCardAndTitle(){
+
+    const spans = Array.from(document.querySelectorAll('.card-title, span, div'));
+
+    const titleEl = spans.find(el => {
+
+      const t = (el.textContent || '');
+
+      return t.includes('保活实时干预记录') && !t.includes('(/var/log/keepalive-events.jsonl)') === false && el.children.length <= 2;
+
+    }) || spans.find(el => (el.textContent || '').includes('保活实时干预记录') && el.children.length <= 3);
+
+    if(!titleEl) return null;
+
+    const titleRow = titleEl.classList && titleEl.classList.contains('card-title') ? titleEl : (titleEl.closest('.card-title') || titleEl);
+
+    const card = titleRow.parentElement;
+
+    if(!card) return null;
+
+    return { card, titleRow };
+
+  }
+
+  function ensureUI(){
+
+    const found = getCardAndTitle();
+
+    if(!found) return null;
+
+    const { card, titleRow } = found;
+
+    let bar = document.getElementById('ev-session-bar');
+
+    let box = document.getElementById('ev-session-box');
+
+    if(!bar){
+
+      bar = document.createElement('div');
+
+      bar.id = 'ev-session-bar';
+
+      bar.innerHTML = '<button type="button" class="ev-vbtn active" data-m="session">按执行轮次归类</button><button type="button" class="ev-vbtn" data-m="flat">平铺明细</button><span id="ev-proj-cnt" style="font-size:11px;color:#94a3b8"></span>';
+
+      bar.addEventListener('click', e => {
+
+        const b = e.target.closest('.ev-vbtn');
+
+        if(!b) return;
+
+        viewMode = b.dataset.m;
+
+        bar.querySelectorAll('.ev-vbtn').forEach(x => x.classList.toggle('active', x === b));
+
+        applyMode();
+
+      });
+
+    }
+
+    if(!box){
+
+      box = document.createElement('div');
+
+      box.id = 'ev-session-box';
+
+      box.className = 'show';
+
+    }
+
+    if(bar.parentElement !== card || box.parentElement !== card){
+
+      titleRow.insertAdjacentElement('afterend', box);
+
+      titleRow.insertAdjacentElement('afterend', bar);
+
+    }
+
+    return { card, titleRow, bar, box };
+
+  }
+
+  function applyMode(){
+
+    const ui = ensureUI();
+
+    if(!ui) return;
+
+    const { card, titleRow, bar, box } = ui;
+
+    box.style.display = viewMode === 'session' ? 'flex' : 'none';
+
+    Array.from(card.children).forEach(ch => {
+
+      if(ch === titleRow || ch === bar || ch === box) return;
+
+      ch.style.display = viewMode === 'flat' ? '' : 'none';
+
+    });
+
+  }
+
+  window._renderEventSessions = function(sessions){
+
+    if(!Array.isArray(sessions)) return;
+
+    const ui = ensureUI();
+
+    if(!ui) return;
+
+    const { box } = ui;
+
+    const cnt = document.getElementById('ev-proj-cnt');
+
+    if(cnt) cnt.textContent = `最近 ${sessions.length} 次轮次`;
+
+    const prevOpen = new Set(Array.from(box.querySelectorAll('.ev-proj.open')).map(el => el.dataset.rid));
+
+    box.innerHTML = sessions.map(s => {
+
+      const openCls = prevOpen.has(s.run_id) ? ' open' : '';
+
+      const subs = (s.items || []).map(it => `<div class="ev-sub-row"><span style="color:#94a3b8;white-space:nowrap">${it.time||''}</span><span style="color:#38bdf8;white-space:nowrap">[${it.action||''}]</span><span>${it.detail||''}</span></div>`).join('');
+
+      return `<div class="ev-proj${openCls}" data-rid="${s.run_id}"><div class="ev-proj-head" onclick="this.parentElement.classList.toggle('open')"><span><strong>${s.time||''}</strong> · ${s.summary||''}</span><span style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span class="ev-proj-tag" style="${tagStyle(s.status)}">${s.status}</span><span style="color:#94a3b8">${s.count}条 ▾</span></span></div><div class="ev-proj-body">${subs}</div></div>`;
+
+    }).join('');
+
+    applyMode();
+
+  };
+
+  if(document.readyState !== 'loading') ensureUI();
+
+  else document.addEventListener('DOMContentLoaded', ensureUI);
+
+})();
+
+</script>
+
+<!-- EVENT_SESSIONS_END -->
 </body></html>

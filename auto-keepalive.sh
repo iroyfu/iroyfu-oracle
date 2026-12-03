@@ -71,9 +71,10 @@ PY
 
 
 
+RUN_ID="run_$(date '+\%Y\%m\%d_\%H\%M\%S')_$$"
 log_event() {
 
-  echo "{\"time\":\"$(date '+%Y-%m-%d %H:%M:%S')\",\"p95\":$1,\"target\":$2,\"action\":\"$3\",\"detail\":\"${MODE_TAG} $4\"}" >> "$LOG"
+  echo "{\"run_id\":\"${RUN_ID}\",\"time\":\"$(date '+%Y-%m-%d %H:%M:%S')\",\"p95\":$1,\"target\":$2,\"action\":\"$3\",\"detail\":\"${MODE_TAG} $4\"}" >> "$LOG"
 
   tail -n 200 "$LOG" > "${LOG}.tmp" 2>/dev/null && mv "${LOG}.tmp" "$LOG" 2>/dev/null
 
@@ -407,10 +408,14 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
   mkdir -p /tmp/keepalive-runs
   RUN_META="/tmp/keepalive-runs/$$.json"
   printf '{"ts":"%s","pid":%d,"trace_pid":%d}\n' "$RUN_TS" "$$" "$TRACE_PID" > "$RUN_META"
-  cleanup_run() {
-    pkill -P "$$" 2>/dev/null || true
+cleanup_run() {
+
+    log_event "$P95" "$TARGET" "stop" "任务被中断或终止" pkill -P "$$" 2>/dev/null || true
+
     [ -n "$TRACE_PID" ] && kill -TERM "$TRACE_PID" 2>/dev/null || true
+
     rm -f "$RUN_META"
+
   }
   trap 'cleanup_run; exit 143' TERM INT
   trap 'rm -f "$RUN_META"' EXIT
@@ -481,9 +486,13 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
   fi
 
+
+  log_event "$P95" "$TARGET" "done" "本轮保活执行完成 [${MNAME}]"
+
 else
 
   log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近7天P95(${P95}%)已达动态阈值(${TARGET}%)"
 
+  log_event "$P95" "$TARGET" "skip" "[跳过-阈值达标] 当前P95(${P95}%)已达到或超过目标阈值(${TARGET}%)"
 fi
 
