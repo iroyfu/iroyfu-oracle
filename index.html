@@ -1753,6 +1753,12 @@ load(); setInterval(load, 2500); testPing();
 
 .ka-det-btn:hover{background:rgba(56,189,248,.28)}
 
+.ka-stop-btn{background:rgba(244,63,94,.16);color:#fb7185;border:1px solid rgba(244,63,94,.4);border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;white-space:nowrap;margin-left:6px;transition:.15s}
+
+.ka-stop-btn:hover{background:rgba(244,63,94,.32)}
+
+.ka-stop-btn:disabled{opacity:.5;cursor:not-allowed}
+
 .ka-sum-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;font-size:13px}
 
 .ka-sum-badge{background:rgba(56,189,248,.14);color:#38bdf8;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:600}
@@ -2064,31 +2070,73 @@ load(); setInterval(load, 2500); testPing();
 
     document.getElementById('ka-modal-mask').classList.add('show');
 
+    if(window._kaTraceTimer){ clearInterval(window._kaTraceTimer); window._kaTraceTimer = null; }
+
     if(segs.length){
 
-      try {
+      const pollTrace = async () => {
 
-        const res = await fetch('/api/keepalive/trace?ts=' + encodeURIComponent(time));
+        if(!document.getElementById('ka-modal-mask').classList.contains('show')){
 
-        const j = await res.json();
+          if(window._kaTraceTimer){ clearInterval(window._kaTraceTimer); window._kaTraceTimer = null; }
 
-        const tip = document.getElementById('ka-trace-tip');
-
-        if(j.ok && j.pts && j.pts.length > 1){
-
-          document.getElementById('ka-svg-holder').innerHTML = buildFullSvg(segs, j.pts);
-
-          tip.textContent = `已叠加 ${j.pts.length} 个真实 CPU 秒级采样点（每 2 秒采集一次）`;
-
-          tip.style.color = '#38bdf8';
-
-        } else {
-
-          tip.textContent = '该记录为升级前历史数据，暂无秒级真实采样；后续新执行将自动叠加真实曲线';
+          return;
 
         }
 
-      } catch(e){}
+        try {
+
+          const res = await fetch('/api/keepalive/trace?ts=' + encodeURIComponent(time));
+
+          const j = await res.json();
+
+          const tip = document.getElementById('ka-trace-tip');
+
+          const holder = document.getElementById('ka-svg-holder');
+
+          if(!tip || !holder) return;
+
+          if(j.ok && j.pts && j.pts.length > 0){
+
+            holder.innerHTML = buildFullSvg(segs, j.pts);
+
+            if(j.live){
+
+              tip.textContent = `● 实时采集中（已记录 ${j.pts.length} 个点，每 2 秒自动更新）`;
+
+              tip.style.color = '#34d399';
+
+            } else {
+
+              tip.textContent = `已完成 · 共叠加 ${j.pts.length} 个真实 CPU 秒级采样点`;
+
+              tip.style.color = '#38bdf8';
+
+              if(window._kaTraceTimer){ clearInterval(window._kaTraceTimer); window._kaTraceTimer = null; }
+
+            }
+
+          } else if(j.ok && j.live){
+
+            tip.textContent = '● 实时采集中，等待首个采样点...';
+
+            tip.style.color = '#34d399';
+
+          } else {
+
+            tip.textContent = '该记录暂无秒级真实采样（历史数据或已结束未记录）';
+
+            if(window._kaTraceTimer){ clearInterval(window._kaTraceTimer); window._kaTraceTimer = null; }
+
+          }
+
+        } catch(e){}
+
+      };
+
+      await pollTrace();
+
+      window._kaTraceTimer = setInterval(pollTrace, 2000);
 
     }
 
@@ -2178,11 +2226,125 @@ load(); setInterval(load, 2500); testPing();
 
 
 
-  const mo = new MutationObserver(() => enhanceTable());
+  window._kaActiveTs = [];
+
+  function tsMatchActive(rowTs){
+
+    const t1 = Date.parse(rowTs.replace(' ', 'T') + '+08:00');
+
+    if(isNaN(t1)) return false;
+
+    return window._kaActiveTs.some(a => {
+
+      const t2 = Date.parse(a.replace(' ', 'T') + '+08:00');
+
+      return !isNaN(t2) && Math.abs(t1 - t2) <= 15000;
+
+    });
+
+  }
+
+  function syncStopButtons(){
+
+    document.querySelectorAll('#logs tr').forEach(tr => {
+
+      const tds = tr.querySelectorAll('td');
+
+      if(tds.length < 6) return;
+
+      const rowTs = tds[0].textContent.trim();
+
+      const action = tds[3].textContent.trim();
+
+      const opTd = tds[tds.length - 1];
+
+      let sbtn = opTd.querySelector('.ka-stop-btn');
+
+      if(action === 'run' && tsMatchActive(rowTs)){
+
+        if(!sbtn){
+
+          sbtn = document.createElement('button');
+
+          sbtn.className = 'ka-stop-btn';
+
+          sbtn.textContent = '中断';
+
+          sbtn.onclick = async () => {
+
+            if(!confirm(`确认立即中断 ${rowTs} 的在跑保活任务？`)) return;
+
+            sbtn.disabled = true;
+
+            sbtn.textContent = '中断中...';
+
+            try {
+
+              await fetch('/api/keepalive/stop', {
+
+                method: 'POST',
+
+                headers: {'Content-Type': 'application/json'},
+
+                body: JSON.stringify({ts: rowTs})
+
+              });
+
+              await refreshActiveRuns();
+
+              if(typeof load === 'function') load();
+
+            } catch(e){
+
+              sbtn.disabled = false;
+
+              sbtn.textContent = '中断';
+
+            }
+
+          };
+
+          opTd.appendChild(sbtn);
+
+        }
+
+      } else if(sbtn){
+
+        sbtn.remove();
+
+      }
+
+    });
+
+  }
+
+  async function refreshActiveRuns(){
+
+    try {
+
+      const r = await fetch('/api/keepalive/active');
+
+      const j = await r.json();
+
+      window._kaActiveTs = (j.ok && Array.isArray(j.active)) ? j.active.map(x => x.ts) : [];
+
+      syncStopButtons();
+
+    } catch(e){}
+
+  }
+
+
+
+  const mo = new MutationObserver(() => { enhanceTable(); syncStopButtons(); });
 
   mo.observe(document.body, {childList:true, subtree:true});
 
   enhanceTable();
+
+  refreshActiveRuns();
+
+  setInterval(refreshActiveRuns, 3000);
 
 })();
 

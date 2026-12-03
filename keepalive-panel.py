@@ -299,11 +299,25 @@ class H(http.server.BaseHTTPRequestHandler):
 
             req_ts = (q.get("ts") or [""])[0].strip()
 
-            pts = []
+            pts, live = [], False
 
             try:
 
                 req_dt = datetime.strptime(req_ts, "%Y-%m-%d %H:%M:%S")
+
+                live_path = "/tmp/keepalive-live-trace.json"
+
+                if os.path.exists(live_path):
+
+                    with open(live_path, encoding="utf-8") as f:
+
+                        obj = json.load(f)
+
+                    dt = datetime.strptime(obj.get("ts", ""), "%Y-%m-%d %H:%M:%S")
+
+                    if abs((dt - req_dt).total_seconds()) <= 15:
+
+                        return self.send_json(200, {"ok": True, "pts": obj.get("pts", []), "live": True})
 
                 best_diff = 15
 
@@ -331,7 +345,53 @@ class H(http.server.BaseHTTPRequestHandler):
 
                 pass
 
-            return self.send_json(200, {"ok": True, "pts": pts})
+            return self.send_json(200, {"ok": True, "pts": pts, "live": live})
+
+        if self.path == "/api/keepalive/active":
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            active = []
+
+            run_dir = "/tmp/keepalive-runs"
+
+            if os.path.isdir(run_dir):
+
+                for fn in os.listdir(run_dir):
+
+                    fp = os.path.join(run_dir, fn)
+
+                    try:
+
+                        obj = json.load(open(fp, encoding="utf-8"))
+
+                        os.kill(int(obj["pid"]), 0)
+
+                        active.append(obj)
+
+                    except Exception:
+
+                        try: os.remove(fp)
+
+                        except Exception: pass
+
+            if not active and os.path.exists("/tmp/keepalive-live-trace.json"):
+
+                try:
+
+                    if subprocess.call("pgrep -f auto-keepalive.sh >/dev/null 2>&1", shell=True) == 0:
+
+                        obj = json.load(open("/tmp/keepalive-live-trace.json", encoding="utf-8"))
+
+                        if obj.get("ts"):
+
+                            active.append({"ts": obj["ts"], "pid": 0, "trace_pid": 0})
+
+                except Exception:
+
+                    pass
+
+            return self.send_json(200, {"ok": True, "active": active})
 
         if self.path == "/api/data":
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
@@ -365,6 +425,91 @@ class H(http.server.BaseHTTPRequestHandler):
         return self.send_html(HTML)
 
     def do_POST(self):
+
+        if self.path == "/api/keepalive/stop":
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            from datetime import datetime, timezone, timedelta
+
+            ln = int(self.headers.get("Content-Length", 0) or 0)
+
+            body = json.loads(self.rfile.read(ln).decode("utf-8") or "{}") if ln else {}
+
+            req_ts = str(body.get("ts", "")).strip()
+
+            killed = False
+
+            run_dir = "/tmp/keepalive-runs"
+
+            try:
+
+                req_dt = datetime.strptime(req_ts, "%Y-%m-%d %H:%M:%S")
+
+                if os.path.isdir(run_dir):
+
+                    for fn in os.listdir(run_dir):
+
+                        fp = os.path.join(run_dir, fn)
+
+                        try:
+
+                            obj = json.load(open(fp, encoding="utf-8"))
+
+                            dt = datetime.strptime(obj.get("ts", ""), "%Y-%m-%d %H:%M:%S")
+
+                            if abs((dt - req_dt).total_seconds()) <= 15:
+
+                                pid = int(obj.get("pid", 0))
+
+                                tpid = int(obj.get("trace_pid", 0))
+
+                                if pid > 0:
+
+                                    subprocess.call(f"pkill -TERM -P {pid} 2>/dev/null; kill -TERM {pid} 2>/dev/null", shell=True)
+
+                                if tpid > 0:
+
+                                    subprocess.call(f"kill -TERM {tpid} 2>/dev/null", shell=True)
+
+                                try: os.remove(fp)
+
+                                except Exception: pass
+
+                                killed = True
+
+                        except Exception:
+
+                            pass
+
+            except Exception:
+
+                pass
+
+            if not killed:
+
+                subprocess.call("pkill -TERM -f auto-keepalive.sh 2>/dev/null; pkill -TERM -x stress-ng 2>/dev/null; pkill -TERM -f trace-collector.py 2>/dev/null", shell=True)
+
+                try: os.remove("/tmp/keepalive-live-trace.json")
+
+                except Exception: pass
+
+                killed = True
+
+            now_s = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+
+            try:
+
+                with open("/var/log/keepalive-events.jsonl", "a", encoding="utf-8") as ef:
+
+                    ef.write(json.dumps({"time": now_s, "p95": 0, "target": 0, "action": "stop", "detail": f"[手动中断] 已终止 {req_ts or '当前'} 的保活压测任务"}, ensure_ascii=False) + "\n")
+
+            except Exception:
+
+                pass
+
+            return self.send_json(200, {"ok": True, "killed": killed})
+
         if self.path == "/api/login":
             length = int(self.headers.get("Content-Length", 0))
             data = json.loads(self.rfile.read(length) or b"{}")

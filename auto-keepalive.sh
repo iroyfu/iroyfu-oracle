@@ -399,83 +399,21 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
 
 
-  RUN_TS="$(date '+%Y-%m-%d %H:%M:%S')"
+  RUN_TS="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')"
 
-  TRACE_PID=""
-
-  python3 - "$RUN_TS" << 'PYTRACE' &
-
-import json, os, signal, sys, time
-
-ts = sys.argv[1]
-
-pts = []
-
-t0 = time.time()
-
-stop = False
-
-def on_term(*_):
-
-    global stop
-
-    stop = True
-
-signal.signal(signal.SIGTERM, on_term)
-
-signal.signal(signal.SIGINT, on_term)
-
-def read_stat():
-
-    with open("/proc/stat") as f:
-
-        v = [int(x) for x in f.readline().split()[1:8]]
-
-    return sum(v), v[3] + v[4]
-
-p_tot, p_idl = read_stat()
-
-while not stop:
-
-    time.sleep(2)
-
-    c_tot, c_idl = read_stat()
-
-    dt = max(1, c_tot - p_tot)
-
-    cpu = round(100.0 * (dt - (c_idl - p_idl)) / dt, 1)
-
-    pts.append([round(time.time() - t0, 1), max(0.0, min(100.0, cpu))])
-
-    p_tot, p_idl = c_tot, c_idl
-
-path = "/var/log/keepalive-traces.jsonl"
-
-lines = []
-
-if os.path.exists(path):
-
-    try:
-
-        with open(path, encoding="utf-8") as f:
-
-            lines = f.read().splitlines()[-199:]
-
-    except Exception:
-
-        lines = []
-
-lines.append(json.dumps({"ts": ts, "pts": pts}, ensure_ascii=False))
-
-with open(path, "w", encoding="utf-8") as f:
-
-    f.write("
-".join(lines) + "
-")
-
-PYTRACE
+  /usr/bin/python3 /opt/roy-panel/trace-collector.py "$RUN_TS" >/dev/null 2>&1 &
 
   TRACE_PID=$!
+  mkdir -p /tmp/keepalive-runs
+  RUN_META="/tmp/keepalive-runs/$$.json"
+  printf '{"ts":"%s","pid":%d,"trace_pid":%d}\n' "$RUN_TS" "$$" "$TRACE_PID" > "$RUN_META"
+  cleanup_run() {
+    pkill -P "$$" 2>/dev/null || true
+    [ -n "$TRACE_PID" ] && kill -TERM "$TRACE_PID" 2>/dev/null || true
+    rm -f "$RUN_META"
+  }
+  trap 'cleanup_run; exit 143' TERM INT
+  trap 'rm -f "$RUN_META"' EXIT
 
 
 
