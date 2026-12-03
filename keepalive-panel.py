@@ -335,6 +335,20 @@ class H(http.server.BaseHTTPRequestHandler):
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
             subprocess.call("/usr/local/bin/keepalive-check.sh --cron >/dev/null 2>&1", shell=True)
             return self.send_json(200, get_data().get("health", {}))
+        if self.path == "/api/keepalive/config":
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            length = int(self.headers.get("Content-Length", 0))
+
+            data = json.loads(self.rfile.read(length) or b"{}")
+
+            with open("/opt/roy-panel/keepalive-config.json", "w", encoding="utf-8") as f:
+
+                json.dump(data, f, indent=2, ensure_ascii=False)
+
+            return self.send_json(200, {"ok": True})
+
         self.send_response(404); self.end_headers()
 
     def log_message(self, *args): pass
