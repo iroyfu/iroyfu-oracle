@@ -191,23 +191,13 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
       spike)  MODE=3 ;;
 
-      *)      MODE=$((RANDOM % 4)) ;;
+      *)      MODE=4 ;;
 
     esac
 
   else
 
-    R=$((RANDOM % 10))
-
-    if [ $R -lt 3 ]; then MODE=0
-
-    elif [ $R -lt 6 ]; then MODE=1
-
-    elif [ $R -lt 9 ]; then MODE=2
-
-    else MODE=3
-
-    fi
+    MODE=4
 
   fi
 
@@ -222,6 +212,14 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
     2) MNAME="温和波动"; CAP="$CAP_WAVE" ;;
 
     3) MNAME="偶发高尖峰"; CAP="$CAP_SPIKE" ;;
+
+    4) MNAME="随机多峰聚合"; CAP="$CAP_SMOOTH"
+
+       [ "$CAP_DUAL" -gt "$CAP" ] && CAP="$CAP_DUAL"
+
+       [ "$CAP_WAVE" -gt "$CAP" ] && CAP="$CAP_WAVE"
+
+       [ "$CAP_SPIKE" -gt "$CAP" ] && CAP="$CAP_SPIKE" ;;
 
   esac
 
@@ -243,11 +241,23 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
 
 
-  SEG_CNT=$((4 + RANDOM % 5))
+  if [ "$MODE" -eq 4 ]; then
 
-  DRIFT=$((RANDOM % 11 - 5))
+    SEG_CNT=$((6 + RANDOM % 4))
+
+  else
+
+    SEG_CNT=$((4 + RANDOM % 5))
+
+  fi
+
+  DRIFT=$((RANDOM % 7 - 3))
+
+  SLEEP_IDX=$((2 + RANDOM % (SEG_CNT - 2)))
 
   PEAK_IDX=$((1 + RANDOM % SEG_CNT))
+
+  [ "$PEAK_IDX" -eq "$SLEEP_IDX" ] && PEAK_IDX=$((SLEEP_IDX + 1))
 
   LAST_SLEEP=0
 
@@ -267,13 +277,21 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
     IS_SLEEP=0
 
-    if [ $i -gt 1 ] && [ $i -lt $SEG_CNT ] && [ $LAST_SLEEP -eq 0 ]; then
+    if [ $i -gt 1 ] && [ $i -lt $SEG_CNT ] && [ $LAST_SLEEP -eq 0 ] && [ $i -ne $PEAK_IDX ]; then
 
-      if [ "$MODE" -eq 1 ] && [ $((RANDOM % 10)) -lt 4 ]; then
+      if [ "$MODE" -eq 4 ]; then
+
+        if [ $i -eq $SLEEP_IDX ] || [ $((RANDOM % 10)) -lt 3 ]; then
+
+          IS_SLEEP=1
+
+        fi
+
+      elif [ "$MODE" -eq 1 ] && [ $((RANDOM % 10)) -lt 4 ]; then
 
         IS_SLEEP=1
 
-      elif [ "$MODE" -ne 1 ] && [ $((RANDOM % 10)) -lt 2 ]; then
+      elif [ "$MODE" -eq 2 ] && [ $((RANDOM % 10)) -lt 2 ]; then
 
         IS_SLEEP=1
 
@@ -285,7 +303,7 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
     if [ $IS_SLEEP -eq 1 ]; then
 
-      LAST_SLEEP=1
+      DUR=$((15 + RANDOM % 21))
 
       SEG_TYPES+=("sleep")
 
@@ -293,35 +311,57 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
       SEG_DURS+=("$DUR")
 
-      PART="休眠${DUR}s"
+      LAST_SLEEP=1
+
+      SEG_TXT="休眠${DUR}s"
 
     else
 
       LAST_SLEEP=0
 
-      case "$MODE" in
+      if [ "$MODE" -eq 4 ]; then
 
-        0) BASE=$((22 + RANDOM % 12)) ;;
+        if [ $i -eq $PEAK_IDX ] && [ $i -ne $SLEEP_IDX ]; then
 
-        1) BASE=$((25 + RANDOM % 14)) ;;
+          BASE=$((48 + RANDOM % 11))
 
-        2) BASE=$((20 + RANDOM % 15)) ;;
+          DUR=$((12 + RANDOM % 11))
 
-        3)
+        elif [ $((RANDOM % 2)) -eq 0 ]; then
 
-          if [ $i -eq $PEAK_IDX ]; then
+          BASE=$((20 + RANDOM % 11))
 
-            BASE=$((40 + RANDOM % 18))
+        else
 
-          else
+          BASE=$((35 + RANDOM % 14))
 
-            BASE=$((20 + RANDOM % 12))
+        fi
 
-          fi
+      elif [ "$MODE" -eq 0 ]; then
 
-          ;;
+        BASE=$((22 + RANDOM % 12))
 
-      esac
+      elif [ "$MODE" -eq 1 ]; then
+
+        BASE=$((25 + RANDOM % 14))
+
+      elif [ "$MODE" -eq 2 ]; then
+
+        BASE=$((20 + RANDOM % 15))
+
+      else
+
+        if [ $i -eq $PEAK_IDX ]; then
+
+          BASE=$((40 + RANDOM % 18))
+
+        else
+
+          BASE=$((20 + RANDOM % 12))
+
+        fi
+
+      fi
 
       LOAD=$((BASE + DRIFT))
 
@@ -335,7 +375,7 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
       SEG_DURS+=("$DUR")
 
-      PART="${LOAD}%(${DUR}s)"
+      SEG_TXT="${LOAD}%(${DUR}s)"
 
     fi
 
@@ -343,11 +383,11 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
     if [ -z "$DETAIL" ]; then
 
-      DETAIL="$PART"
+      DETAIL="$SEG_TXT"
 
     else
 
-      DETAIL="${DETAIL} -> ${PART}"
+      DETAIL="${DETAIL} -> ${SEG_TXT}"
 
     fi
 
