@@ -287,6 +287,52 @@ class H(http.server.BaseHTTPRequestHandler):
 
             return self.send_json(200, {"ok": True, "config": cfg})
 
+        if self.path.startswith("/api/keepalive/trace"):
+
+            if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
+
+            from urllib.parse import urlparse, parse_qs
+
+            from datetime import datetime
+
+            q = parse_qs(urlparse(self.path).query)
+
+            req_ts = (q.get("ts") or [""])[0].strip()
+
+            pts = []
+
+            try:
+
+                req_dt = datetime.strptime(req_ts, "%Y-%m-%d %H:%M:%S")
+
+                best_diff = 15
+
+                if os.path.exists("/var/log/keepalive-traces.jsonl"):
+
+                    with open("/var/log/keepalive-traces.jsonl", encoding="utf-8") as f:
+
+                        for line in f:
+
+                            if not line.strip(): continue
+
+                            obj = json.loads(line)
+
+                            dt = datetime.strptime(obj.get("ts", ""), "%Y-%m-%d %H:%M:%S")
+
+                            diff = abs((dt - req_dt).total_seconds())
+
+                            if diff <= best_diff:
+
+                                best_diff = diff
+
+                                pts = obj.get("pts", [])
+
+            except Exception:
+
+                pass
+
+            return self.send_json(200, {"ok": True, "pts": pts})
+
         if self.path == "/api/data":
             if not self.authed(): return self.send_json(401, {"error": "unauthorized"})
             return self.send_json(200, get_data())

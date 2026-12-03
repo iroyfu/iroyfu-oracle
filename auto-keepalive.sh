@@ -399,6 +399,86 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
 
 
+  RUN_TS="$(date '+%Y-%m-%d %H:%M:%S')"
+
+  TRACE_PID=""
+
+  python3 - "$RUN_TS" << 'PYTRACE' &
+
+import json, os, signal, sys, time
+
+ts = sys.argv[1]
+
+pts = []
+
+t0 = time.time()
+
+stop = False
+
+def on_term(*_):
+
+    global stop
+
+    stop = True
+
+signal.signal(signal.SIGTERM, on_term)
+
+signal.signal(signal.SIGINT, on_term)
+
+def read_stat():
+
+    with open("/proc/stat") as f:
+
+        v = [int(x) for x in f.readline().split()[1:8]]
+
+    return sum(v), v[3] + v[4]
+
+p_tot, p_idl = read_stat()
+
+while not stop:
+
+    time.sleep(2)
+
+    c_tot, c_idl = read_stat()
+
+    dt = max(1, c_tot - p_tot)
+
+    cpu = round(100.0 * (dt - (c_idl - p_idl)) / dt, 1)
+
+    pts.append([round(time.time() - t0, 1), max(0.0, min(100.0, cpu))])
+
+    p_tot, p_idl = c_tot, c_idl
+
+path = "/var/log/keepalive-traces.jsonl"
+
+lines = []
+
+if os.path.exists(path):
+
+    try:
+
+        with open(path, encoding="utf-8") as f:
+
+            lines = f.read().splitlines()[-199:]
+
+    except Exception:
+
+        lines = []
+
+lines.append(json.dumps({"ts": ts, "pts": pts}, ensure_ascii=False))
+
+with open(path, "w", encoding="utf-8") as f:
+
+    f.write("
+".join(lines) + "
+")
+
+PYTRACE
+
+  TRACE_PID=$!
+
+
+
   for ((i=0; i<SEG_CNT; i++)); do
 
     if [ "${SEG_TYPES[$i]}" = "sleep" ]; then
@@ -409,11 +489,59 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(
 
       guard_system "$P95" "$TARGET"
 
-      /usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load "${SEG_LOADS[$i]}" --timeout "${SEG_DURS[$i]}s" >/dev/null 2>&1
+      SEG_T="${SEG_LOADS[$i]}"
+
+      REM="${SEG_DURS[$i]}"
+
+      SLICE_IDX=0
+
+      while [ "$REM" -gt 0 ]; do
+
+        SLICE=$((4 + RANDOM % 4))
+
+        [ "$SLICE" -gt "$REM" ] && SLICE="$REM"
+
+        if [ "$SLICE_IDX" -eq 0 ] && [ "${SEG_DURS[$i]}" -ge 15 ]; then
+
+          CUR_L=$((SEG_T * (65 + RANDOM % 16) / 100))
+
+        elif [ "$REM" -le 7 ] && [ "${SEG_DURS[$i]}" -ge 15 ]; then
+
+          CUR_L=$((SEG_T * (65 + RANDOM % 16) / 100))
+
+        else
+
+          JITTER=$((RANDOM % 13 - 6))
+
+          CUR_L=$((SEG_T + JITTER))
+
+        fi
+
+        [ "$CUR_L" -lt 10 ] && CUR_L=10
+
+        [ "$CUR_L" -gt "$CAP" ] && CUR_L="$CAP"
+
+        /usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load "$CUR_L" --timeout "${SLICE}s" >/dev/null 2>&1
+
+        REM=$((REM - SLICE))
+
+        SLICE_IDX=$((SLICE_IDX + 1))
+
+      done
 
     fi
 
   done
+
+
+
+  if [ -n "$TRACE_PID" ]; then
+
+    kill -TERM "$TRACE_PID" 2>/dev/null || true
+
+    wait "$TRACE_PID" 2>/dev/null || true
+
+  fi
 
 else
 
