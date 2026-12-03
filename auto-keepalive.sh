@@ -71,7 +71,7 @@ PY
 
 
 
-RUN_ID="run_$(date '+\%Y\%m\%d_\%H\%M\%S')_$$"
+RUN_ID="run_$(date '+%Y%m%d_%H%M%S')_$$"
 log_event() {
 
   echo "{\"run_id\":\"${RUN_ID}\",\"time\":\"$(date '+%Y-%m-%d %H:%M:%S')\",\"p95\":$1,\"target\":$2,\"action\":\"$3\",\"detail\":\"${MODE_TAG} $4\"}" >> "$LOG"
