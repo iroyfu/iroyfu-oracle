@@ -43,23 +43,23 @@ def g(k, d): return c.get(k, d)
 
 print(f"PAUSED={1 if g('paused', False) else 0}")
 
-print(f"STOP_CPU={float(g('stopCpu', 70))}")
+print(f"STOP_CPU={float(g('stopCpu', g('max_cpu', 70)))}")
 
-print(f"STOP_MEM={float(g('stopMem', 85))}")
+print(f"STOP_MEM={float(g('stopMem', g('max_mem', 85)))}")
 
-print(f"STOP_LOAD={float(g('stopLoad', 2.0))}")
+print(f"STOP_LOAD={float(g('stopLoad', g('max_load', 2.0)))}")
 
-print(f"TRIG_MIN={int(g('triggerMin', 21))}")
+print(f"TRIG_MIN={int(g('triggerMin', g('wave_min', 21)))}")
 
-print(f"TRIG_MAX={int(g('triggerMax', 24))}")
+print(f"TRIG_MAX={int(g('triggerMax', g('wave_max', 24)))}")
 
-print(f"CAP_SMOOTH={int(g('capSmooth', 70))}")
+print(f"CAP_SMOOTH={int(g('capSmooth', g('wave_cap', 70)))}")
 
-print(f"CAP_DUAL={int(g('capDual', 70))}")
+print(f"CAP_DUAL={int(g('capDual', g('twin_cap', 70)))}")
 
-print(f"CAP_WAVE={int(g('capWave', 70))}")
+print(f"CAP_WAVE={int(g('capWave', g('wave_cap', 70)))}")
 
-print(f"CAP_SPIKE={int(g('capSpike', 70))}")
+print(f"CAP_SPIKE={int(g('capSpike', g('peak_cap', 70)))}")
 
 print(f"RANDOM_ROTATE={1 if g('randomRotate', True) else 0}")
 
@@ -148,7 +148,7 @@ guard_system() {
 
 
 
-P95="$(for f in /var/log/sysstat/sa[0-9]*; do [ -f "$f" ] && LC_ALL=C sar -u -f "$f" 2>/dev/null; done | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}')"
+P95="$(find /var/log/sysstat -maxdepth 1 -name 'sa[0-9]*' -mtime -3 -type f 2>/dev/null | sort | xargs -r -I{} sh -c 'LC_ALL=C sar -u -f "$1" 2>/dev/null || true' _ {} | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}')"
 
 [ -z "$P95" ] && P95=0
 
@@ -491,7 +491,7 @@ cleanup_run() {
 
 else
 
-  log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近7天P95(${P95}%)已达动态阈值(${TARGET}%)"
+  log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近3天P95(${P95}%)已达动态阈值(${TARGET}%)"
 
   log_event "$P95" "$TARGET" "skip" "[跳过-阈值达标] 当前P95(${P95}%)已达到或超过目标阈值(${TARGET}%)"
 fi

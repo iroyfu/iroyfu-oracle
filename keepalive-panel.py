@@ -326,6 +326,224 @@ HTML = open(os.path.join(BASE, "index.html"), encoding="utf-8").read()
 
 
 
+OCI_CONFIG_PATH = os.path.join(BASE, "oci", "oci_config.json")
+
+_OCI_CACHE = {"ts": 0.0, "data": {"value": None, "timestamp": None, "status": "unconfigured", "error": None}}
+
+_OCI_CACHE_LOCK = threading.Lock()
+
+
+
+def _oci_sign_request(method, path_and_query, host, body_bytes, cfg):
+
+    from cryptography.hazmat.primitives import hashes, serialization
+
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    import base64, datetime
+
+
+
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+    body_hash = base64.b64encode(hashlib.sha256(body_bytes).digest()).decode("ascii")
+
+    headers = {
+
+        "date": now_str,
+
+        "host": host,
+
+        "x-content-sha256": body_hash,
+
+        "content-type": "application/json",
+
+        "content-length": str(len(body_bytes)),
+
+    }
+
+    signing_string = "\n".join([
+
+        f"(request-target): {method.lower()} {path_and_query}",
+
+        f"host: {host}",
+
+        f"date: {now_str}",
+
+        f"x-content-sha256: {body_hash}",
+
+        f"content-type: application/json",
+
+        f"content-length: {len(body_bytes)}",
+
+    ])
+
+    with open(cfg["private_key_path"], "rb") as kf:
+
+        priv_key = serialization.load_pem_private_key(kf.read(), password=cfg.get("private_key_passphrase") or None)
+
+    sig = priv_key.sign(signing_string.encode("utf-8"), padding.PKCS1v15(), hashes.SHA256())
+
+    sig_b64 = base64.b64encode(sig).decode("ascii")
+
+    key_id = f"{cfg['tenancy_ocid']}/{cfg['user_ocid']}/{cfg['fingerprint']}"
+
+    auth_header = (
+
+        f'Signature version="1",keyId="{key_id}",algorithm="rsa-sha256",'
+
+        f'headers="(request-target) host date x-content-sha256 content-type content-length",'
+
+        f'signature="{sig_b64}"'
+
+    )
+
+    headers["Authorization"] = auth_header
+
+    return headers
+
+
+
+def fetch_oci_p95():
+
+    import datetime
+
+    now_ts = time.time()
+
+    ttl = 900
+
+    cfg = {}
+
+    if os.path.exists(OCI_CONFIG_PATH):
+
+        try:
+
+            with open(OCI_CONFIG_PATH, "r", encoding="utf-8") as cf:
+
+                cfg = json.load(cf) or {}
+
+            ttl = int(cfg.get("cache_ttl_sec", 900))
+
+        except Exception as e:
+
+            return {"value": None, "timestamp": None, "status": "config_error", "error": str(e)}
+
+
+
+    with _OCI_CACHE_LOCK:
+
+        if _OCI_CACHE["data"].get("value") is not None and (now_ts - _OCI_CACHE["ts"]) < ttl:
+
+            return dict(_OCI_CACHE["data"])
+
+
+
+    req_fields = ["tenancy_ocid", "user_ocid", "fingerprint", "private_key_path", "compartment_ocid", "region", "resource_id"]
+
+    if not all(str(cfg.get(k, "")).strip() for k in req_fields) or not os.path.exists(cfg["private_key_path"]):
+
+        res = {"value": None, "timestamp": None, "status": "unconfigured", "error": "OCI credentials or private key not ready"}
+
+        with _OCI_CACHE_LOCK:
+
+            _OCI_CACHE["ts"] = now_ts
+
+            _OCI_CACHE["data"] = res
+
+        return dict(res)
+
+
+
+    try:
+
+        region = cfg["region"].strip()
+
+        host = f"telemetry.{region}.oraclecloud.com"
+
+        path_q = "/20180401/metrics/actions/summarizeMetricsData"
+
+        end_dt = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+        start_dt = end_dt - datetime.timedelta(hours=12)
+
+        query = f'CPUUtilization[60m]{{resourceId = "{cfg["resource_id"].strip()}"}}.percentile(.95)'
+
+        payload = {
+
+            "namespace": "oci_computeagent",
+
+            "compartmentId": cfg["compartment_ocid"].strip(),
+
+            "query": query,
+
+            "startTime": start_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+
+            "endTime": end_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+
+        }
+
+        body_bytes = json.dumps(payload).encode("utf-8")
+
+        headers = _oci_sign_request("POST", path_q, host, body_bytes, cfg)
+
+        req = urllib.request.Request(f"https://{host}{path_q}", data=body_bytes, headers=headers, method="POST")
+
+        with urllib.request.urlopen(req, timeout=10) as resp:
+
+            raw = json.loads(resp.read().decode("utf-8"))
+
+
+
+        latest_val = None
+
+        latest_ts = None
+
+        for item in raw if isinstance(raw, list) else []:
+
+            for dp in item.get("aggregated-datapoints") or []:
+
+                if dp.get("value") is not None:
+
+                    latest_val = round(float(dp["value"]), 2)
+
+                    latest_ts = dp.get("timestamp")
+
+
+
+        res = {
+
+            "value": latest_val,
+
+            "timestamp": latest_ts,
+
+            "status": "ok" if latest_val is not None else "empty",
+
+            "error": None,
+
+        }
+
+        with _OCI_CACHE_LOCK:
+
+            _OCI_CACHE["ts"] = now_ts
+
+            _OCI_CACHE["data"] = res
+
+        return dict(res)
+
+    except Exception as e:
+
+        with _OCI_CACHE_LOCK:
+
+            prev = dict(_OCI_CACHE["data"])
+
+            prev["status"] = "error"
+
+            prev["error"] = str(e)
+
+            return prev
+
+
+
 def _build_event_sessions(events_log):
 
     sessions = []
@@ -468,7 +686,7 @@ def get_data():
     fuse_events = [e for e in events if "熔断" in str(e.get("detail", ""))]
     with LOCK:
         event_sessions = _build_event_sessions(EVENTS_LOG)
-        return {"p95": p95, "samples": len(vals), "recent": vals[-30:], "running": running, "events": events, "event_sessions": event_sessions, "fuse_events": fuse_events, "health": health, "live": dict(LIVE), "history": list(HISTORY), "geo": dict(GEO)}
+        return {"p95": p95, "samples": len(vals), "recent": vals[-30:], "running": running, "events": events, "event_sessions": event_sessions, "fuse_events": fuse_events, "health": health, "live": dict(LIVE), "history": list(HISTORY), "geo": dict(GEO), "oci_p95": fetch_oci_p95()}
 
 class H(http.server.BaseHTTPRequestHandler):
     def authed(self):

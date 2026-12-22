@@ -170,7 +170,7 @@ th{color:var(--muted);font-weight:500}
 
       <div class="card-title">
 
-        <span id="p95_title">近 7 天真实 CPU P95 (安全线 ≥ 20%)</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span id="p95_title">近 7 天真实 CPU P95 (安全线 ≥ 20%)</span><span id="oci_p95_badge" style="font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(56,189,248,0.12);color:#7dd3fc;border:1px solid rgba(56,189,248,0.28)">OCI P95 (60m): 待配置</span></div>
 
         <div style="display:flex;align-items:center;gap:10px">
 
@@ -3096,4 +3096,38 @@ load(); setInterval(load, 2500); testPing();
 </script>
 
 <!-- EVENT_SESSIONS_END -->
+
+<script>
+(function(){
+  const origFetch = window.fetch;
+  if (!origFetch) return;
+  window.fetch = async function(...args){
+    const res = await origFetch.apply(this, args);
+    try {
+      const url = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+      if (url.includes("/api/data") || url.includes("data")) {
+        const clone = res.clone();
+        const payload = await clone.json();
+        if (payload && payload.oci_p95) {
+          const el = document.getElementById("oci_p95_badge");
+          if (el) {
+            const o = payload.oci_p95;
+            if (o.value !== null && o.value !== undefined) {
+              el.textContent = `OCI P95 (60m): ${o.value}%`;
+              el.title = o.timestamp ? `最新采样时间: ${o.timestamp}` : "OCI 60m P95";
+            } else if (o.status === "unconfigured") {
+              el.textContent = "OCI P95 (60m): 未配置凭据";
+            } else {
+              el.textContent = `OCI P95 (60m): ${o.status || "暂无"}`;
+              if (o.error) el.title = o.error;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return res;
+  };
+})();
+</script>
+
 </body></html>
