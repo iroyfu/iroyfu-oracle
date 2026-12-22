@@ -7,3 +7,6 @@ CPU 熔断与自检告警：独立展示 CPU 超限熔断记录与脚本语法/�
 
 硬件遥测与六边形画像：实时展示 CPU、内存、Swap、磁盘、负载、网络流量与 TCP 连接数，搭配雷达/六边形画像、多时间窗趋势（实时 ~ 7 天）及 Top 5 活跃进程。   
 <img width="2160" height="1256" alt="image" src="https://github.com/user-attachments/assets/97da4906-7deb-4bbf-a68a-2c209d25a258" />
+
+<img width="2160" height="1256" alt="image" src="https://github.com/user-attachments/assets/5dadaf39-209d-4577-b04a-63e480ffadc3" />
+
