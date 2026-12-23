@@ -506,8 +506,8 @@ cleanup_run() {
 
 else
 
-  log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近3天P95(${P95}%)已达动态阈值(${TARGET}%)"
+  log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近3天P95(${P95_3D}%) & 近7天P95(${P95_7D}%) 均已达动态阈值(${TARGET}%)"
 
-  log_event "$P95" "$TARGET" "skip" "[跳过-阈值达标] 当前P95(${P95}%)已达到或超过目标阈值(${TARGET}%)"
+  log_event "$P95" "$TARGET" "skip" "[跳过-阈值达标] 近3天P95(${P95_3D}%) & 近7天P95(${P95_7D}%)已达到或超过目标阈值(${TARGET}%)"
 fi
 
