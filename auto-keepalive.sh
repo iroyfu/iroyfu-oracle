@@ -259,11 +259,11 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v d3="$P95_3D" -v d7="$P95_7D" -v b="$TA
 
   if [ "$MODE" -eq 4 ]; then
 
-    SEG_CNT=$((6 + RANDOM % 4))
+    SEG_CNT=$((5 + RANDOM % 8))
 
   else
 
-    SEG_CNT=$((4 + RANDOM % 5))
+    SEG_CNT=$((3 + RANDOM % 8))
 
   fi
 
@@ -289,7 +289,7 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v d3="$P95_3D" -v d7="$P95_7D" -v b="$TA
 
   for ((i=1; i<=SEG_CNT; i++)); do
 
-    DUR=$((15 + RANDOM % 31))
+    DUR=$((10 + RANDOM % 66))
 
     IS_SLEEP=0
 
@@ -319,7 +319,7 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v d3="$P95_3D" -v d7="$P95_7D" -v b="$TA
 
     if [ $IS_SLEEP -eq 1 ]; then
 
-      DUR=$((15 + RANDOM % 21))
+      DUR=$((8 + RANDOM % 48))
 
       SEG_TYPES+=("sleep")
 
@@ -435,6 +435,26 @@ cleanup_run() {
   }
   trap 'cleanup_run; exit 143' TERM INT
   trap 'rm -f "$RUN_META"' EXIT
+
+  # 扩大单轮总时长离散度：按 0.55x~1.85x 缩放各段，并偶发长/短轮档位
+  _TIER=$((RANDOM % 10))
+  for ((i=0; i<${#SEG_DURS[@]}; i++)); do
+    _scale=$((55 + RANDOM % 131))
+    _d=$((SEG_DURS[$i] * _scale / 100))
+    if [ "$_TIER" -lt 2 ]; then
+      _d=$((_d * 60 / 100))
+    elif [ "$_TIER" -ge 8 ]; then
+      _d=$((_d * 145 / 100))
+    fi
+    if [ "${SEG_TYPES[$i]}" = "sleep" ]; then
+      [ "$_d" -lt 5 ] && _d=5
+      [ "$_d" -gt 90 ] && _d=90
+    else
+      [ "$_d" -lt 8 ] && _d=8
+      [ "$_d" -gt 120 ] && _d=120
+    fi
+    SEG_DURS[$i]=$_d
+  done
 
 
 
