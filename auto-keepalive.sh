@@ -74,7 +74,8 @@ PY
 RUN_ID="run_$(date '+%Y%m%d_%H%M%S')_$$"
 log_event() {
 
-  echo "{\"run_id\":\"${RUN_ID}\",\"time\":\"$(date '+%Y-%m-%d %H:%M:%S')\",\"p95\":$1,\"target\":$2,\"action\":\"$3\",\"detail\":\"${MODE_TAG} $4\"}" >> "$LOG"
+  local _p3="${P95_3D:-${1:-0}}" _p7="${P95_7D:-${1:-0}}"
+  echo "{\"run_id\":\"${RUN_ID}\",\"time\":\"$(date '+%Y-%m-%d %H:%M:%S')\",\"p95\":$1,\"p95_3d\":${_p3},\"p95_7d\":${_p7},\"target\":$2,\"action\":\"$3\",\"detail\":\"${MODE_TAG} $4\"}" >> "$LOG"
 
   tail -n 200 "$LOG" > "${LOG}.tmp" 2>/dev/null && mv "${LOG}.tmp" "$LOG" 2>/dev/null
 

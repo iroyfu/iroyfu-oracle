@@ -636,7 +636,7 @@ function renderFuseLogs(list){
 
   }
 
-  tb.innerHTML = rows.map(e => `<tr><td>${e.time||''}</td><td>${e.p95??''}</td><td>${e.target??''}</td><td>${e.action||''}</td><td>${e.detail||''}</td></tr>`).join('');
+  const fmtP95 = e => (e.p95_3d != null && e.p95_7d != null) ? `3D ${e.p95_3d}% / 7D ${e.p95_7d}%` : `${e.p95 ?? ''}%`; tb.innerHTML = rows.map(e => `<tr><td>${e.time||''}</td><td>${fmtP95(e)}</td><td>${e.target??''}</td><td>${e.action||''}</td><td>${e.detail||''}</td></tr>`).join('');
 
 }
 
@@ -652,7 +652,7 @@ function renderLogs(){
   if(LOG_PAGE > total) LOG_PAGE = total;
   const start = (LOG_PAGE - 1) * LOG_SIZE;
   const pageItems = ALL_EVENTS.slice(start, start + LOG_SIZE);
-  tb.innerHTML = pageItems.map(e=>`<tr><td>${e.time}</td><td>${e.p95}%</td><td>${e.target}%</td><td><span class="tag t-${e.action}">${e.action}</span></td><td>${e.detail}</td></tr>`).join('');
+  const fmtP95 = e => (e.p95_3d != null && e.p95_7d != null) ? `3D ${e.p95_3d}% / 7D ${e.p95_7d}%` : `${e.p95 ?? ''}%`; tb.innerHTML = pageItems.map(e=>`<tr><td>${e.time}</td><td>${fmtP95(e)}</td><td>${e.target}%</td><td><span class="tag t-${e.action}">${e.action}</span></td><td>${e.detail}</td></tr>`).join('');
   pager.style.display = 'flex';
   document.getElementById('log_info').textContent = `第 ${LOG_PAGE} / ${total} 页 · 共 ${ALL_EVENTS.length} 条`;
   document.getElementById('log_prev').disabled = LOG_PAGE <= 1;
