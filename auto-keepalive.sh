@@ -152,7 +152,7 @@ calc_p95() {
 
   local days="$1"
 
-  find /var/log/sysstat -maxdepth 1 -name 'sa[0-9]*' -mtime "-${days}" -type f 2>/dev/null | sort | xargs -r -I{} sh -c 'LC_ALL=C sar -u -f "$1" 2>/dev/null || true' _ {} | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}'
+  find /var/log/sysstat -maxdepth 1 -name 'sa[0-9]*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n "$days" | awk '{print $2}' | sort | xargs -r -I{} sh -c 'LC_ALL=C sar -u -f "$1" 2>/dev/null || true' _ {} | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}'
 
 }
 
