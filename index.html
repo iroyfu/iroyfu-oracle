@@ -2292,7 +2292,14 @@ load(); setInterval(load, 2500); testPing();
 
       let sbtn = opTd.querySelector('.ka-stop-btn');
 
-      if(action === 'run' && tsMatchActive(rowTs)){
+      const stopped = Array.from(document.querySelectorAll('#logs tr')).some(r => {
+        const c = r.querySelectorAll('td');
+        if(c.length < 5) return false;
+        const act = c[3].textContent.trim();
+        const det = c[4].textContent.trim();
+        return (act === 'stop' || act === 'done') && det.includes(rowTs);
+      });
+      if(action === 'run' && !stopped && tsMatchActive(rowTs)){
 
         if(!sbtn){
 

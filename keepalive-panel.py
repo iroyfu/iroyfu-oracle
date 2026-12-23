@@ -1105,7 +1105,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
                 with open("/var/log/keepalive-events.jsonl", "a", encoding="utf-8") as ef:
 
-                    ef.write(json.dumps({"time": now_s, "p95": 0, "target": 0, "action": "stop", "detail": f"[手动中断] 已终止 {req_ts or '当前'} 的保活压测任务"}, ensure_ascii=False) + "\n")
+                    ef.write(json.dumps({"time": now_s, "p95": 0, "p95_3d": 0, "p95_7d": 0, "target": 0, "action": "stop", "detail": f"[手动中断] 已终止 {req_ts or '当前'} 的保活压测任务"}, ensure_ascii=False, separators=(",", ":")) + "\n")
 
             except Exception:
 
