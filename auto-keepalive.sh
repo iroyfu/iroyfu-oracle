@@ -426,7 +426,8 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v d3="$P95_3D" -v d7="$P95_7D" -v b="$TA
   printf '{"ts":"%s","pid":%d,"trace_pid":%d}\n' "$RUN_TS" "$$" "$TRACE_PID" > "$RUN_META"
 cleanup_run() {
 
-    log_event "$P95" "$TARGET" "stop" "任务被中断或终止" pkill -P "$$" 2>/dev/null || true
+    log_event "$P95" "$TARGET" "stop" "任务被中断或终止"
+    pkill -P "$$" 2>/dev/null || true
 
     [ -n "$TRACE_PID" ] && kill -TERM "$TRACE_PID" 2>/dev/null || true
 
@@ -509,6 +510,5 @@ else
 
   log_event "$P95" "$TARGET" "skip" "[跳过-P95达标] 近3天P95(${P95_3D}%) & 近7天P95(${P95_7D}%) 均已达动态阈值(${TARGET}%)"
 
-  log_event "$P95" "$TARGET" "skip" "[跳过-阈值达标] 近3天P95(${P95_3D}%) & 近7天P95(${P95_7D}%)已达到或超过目标阈值(${TARGET}%)"
 fi
 
