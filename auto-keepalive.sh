@@ -148,9 +148,24 @@ guard_system() {
 
 
 
-P95="$(find /var/log/sysstat -maxdepth 1 -name 'sa[0-9]*' -mtime -3 -type f 2>/dev/null | sort | xargs -r -I{} sh -c 'LC_ALL=C sar -u -f "$1" 2>/dev/null || true' _ {} | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}')"
+calc_p95() {
 
-[ -z "$P95" ] && P95=0
+  local days="$1"
+
+  find /var/log/sysstat -maxdepth 1 -name 'sa[0-9]*' -mtime "-${days}" -type f 2>/dev/null | sort | xargs -r -I{} sh -c 'LC_ALL=C sar -u -f "$1" 2>/dev/null || true' _ {} | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}'
+
+}
+
+P95_3D="$(calc_p95 3)"
+
+P95_7D="$(calc_p95 7)"
+
+[ -z "$P95_3D" ] && P95_3D=0
+
+[ -z "$P95_7D" ] && P95_7D=0
+
+P95="$P95_3D"
+
 
 
 
@@ -166,7 +181,7 @@ guard_system "$P95" "$TARGET"
 
 
 
-if [ "$MODE_TAG" = "[手动]" ] || awk -v a="$P95" -v b="$TARGET" 'BEGIN{exit !(a < b)}'; then
+if [ "$MODE_TAG" = "[手动]" ] || awk -v d3="$P95_3D" -v d7="$P95_7D" -v b="$TARGET" 'BEGIN{exit !((d3 < b) || (d7 < b))}'; then
 
   if [ "$MODE_TAG" = "[手动]" ]; then
 
