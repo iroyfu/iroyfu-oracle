@@ -106,6 +106,106 @@ get_mem_usage() {
 
 
 
+# --- VPN 流量感知避让与饥饿兜底 ---
+
+VPN_STATE_FILE="/run/keepalive_vpn_state.env"
+
+VPN_LOW_KBPS=200
+
+VPN_HIGH_KBPS=1536
+
+VPN_MAX_DEFER=4
+
+VPN_LAST_MODE="NORMAL"
+
+VPN_LAST_KBPS=0
+
+
+
+sample_iface_kbps() {
+
+  local iface r1 t1 r2 t2 dr dt
+
+  iface="$(ip -o route get 1.1.1.1 2>/dev/null | awk '{print $5}')"
+
+  [ -z "$iface" ] && { echo 0; return 0; }
+
+  read -r r1 t1 < <(awk -F'[: ]+' -v i="$iface" '$0 ~ ("^[[:space:]]*"i":") {print $3, $11}' /proc/net/dev 2>/dev/null)
+
+  sleep 2
+
+  read -r r2 t2 < <(awk -F'[: ]+' -v i="$iface" '$0 ~ ("^[[:space:]]*"i":") {print $3, $11}' /proc/net/dev 2>/dev/null)
+
+  [ -z "$r1" ] || [ -z "$r2" ] && { echo 0; return 0; }
+
+  dr=$((r2 - r1)); dt=$((t2 - t1))
+
+  [ "$dr" -lt 0 ] && dr=0; [ "$dt" -lt 0 ] && dt=0
+
+  echo $(( (dr + dt) / 2 / 1024 ))
+
+}
+
+
+
+vpn_check_mode() {
+
+  local k1 k2 kbps defer_cnt=0
+
+  [ -f "$VPN_STATE_FILE" ] && . "$VPN_STATE_FILE"
+
+  k1="$(sample_iface_kbps)"
+
+  k2="$(sample_iface_kbps)"
+
+  kbps=$(( k1 > k2 ? k1 : k2 ))
+
+  VPN_LAST_KBPS="$kbps"
+
+
+
+  if [ "$k1" -gt "$VPN_HIGH_KBPS" ] && [ "$k2" -gt "$VPN_HIGH_KBPS" ]; then
+
+    defer_cnt=$((defer_cnt + 1))
+
+    if [ "$defer_cnt" -ge "$VPN_MAX_DEFER" ]; then
+
+      printf 'defer_cnt=0
+' > "$VPN_STATE_FILE"
+
+      VPN_LAST_MODE="STARVATION"
+
+      return 0
+
+    fi
+
+    printf 'defer_cnt=%d
+' "$defer_cnt" > "$VPN_STATE_FILE"
+
+    VPN_LAST_MODE="YIELD"
+
+    return 0
+
+  fi
+
+
+
+  printf 'defer_cnt=0
+' > "$VPN_STATE_FILE"
+
+  if [ "$kbps" -ge "$VPN_LOW_KBPS" ]; then
+
+    VPN_LAST_MODE="THROTTLE"
+
+  else
+
+    VPN_LAST_MODE="NORMAL"
+
+  fi
+
+}
+
+
 guard_system() {
 
   local cur_cpu cur_mem cur_load
@@ -458,6 +558,22 @@ cleanup_run() {
 
 
 
+  vpn_check_mode
+
+  if [ "$VPN_LAST_MODE" = "STARVATION" ] && [ "$SEG_CNT" -gt 1 ]; then
+
+    SEG_CNT=1
+
+    SEG_TYPES[0]="load"
+
+    SEG_LOADS[0]=12
+
+    SEG_DURS[0]=15
+
+  fi
+
+
+
   for ((i=0; i<SEG_CNT; i++)); do
 
     if [ "${SEG_TYPES[$i]}" = "sleep" ]; then
@@ -475,6 +591,20 @@ cleanup_run() {
       SLICE_IDX=0
 
       while [ "$REM" -gt 0 ]; do
+
+        if [ $((SLICE_IDX % 3)) -eq 0 ]; then
+
+          vpn_check_mode
+
+        fi
+
+        if [ "$VPN_LAST_MODE" = "YIELD" ]; then
+
+          sleep "$REM"
+
+          break
+
+        fi
 
         SLICE=$((4 + RANDOM % 4))
 
