@@ -7,7 +7,6 @@ exec 200>"$LOCK_FILE"
 
 flock -n 200 || exit 0
 
-trap 'rm -f "$LOCK_FILE"' EXIT
 
 
 
