@@ -608,21 +608,19 @@ def _build_event_sessions(events_log):
 
         acts = [x.get("action", "") for x in g["items"]]
 
-        st = (
+        last_act = g["items"][-1].get("action", "")
 
-            "done" if "done" in acts
+        if last_act in ("done", "stop", "skip", "trigger"):
 
-            else "stop" if "stop" in acts
+            st = last_act
 
-            else "run" if "run" in acts
+        elif "run" in acts:
 
-            else "skip" if "skip" in acts
+            st = "run"
 
-            else "trigger" if "trigger" in acts
+        else:
 
-            else "heartbeat"
-
-        )
+            st = last_act or "heartbeat"
 
         last_it = g["items"][-1]
 

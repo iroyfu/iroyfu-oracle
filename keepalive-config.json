@@ -1,0 +1,12 @@
+{
+  "paused": false,
+  "max_cpu": 55,
+  "max_mem": 85,
+  "max_load": 2,
+  "wave_min": 22,
+  "wave_max": 32,
+  "peak_cap": 50,
+  "twin_cap": 50,
+  "wave_cap": 50,
+  "mode_bias": "random"
+}

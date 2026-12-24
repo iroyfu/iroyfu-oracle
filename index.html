@@ -725,8 +725,9 @@ async function load(){
   document.getElementById('procs').innerHTML=L.procs.map(p=>`<div class="proc-row"><span>${p.name}</span><span style="color:var(--cyan)">${p.cpu}% / ${p.mem}%</span></div>`).join('');
 
   const p=document.getElementById('p95');
-  p.textContent=d.p95.toFixed(2)+'%'; p.style.color=d.p95>=20?'var(--green)':'var(--amber)';
-  document.getElementById('cnt').textContent=d.samples+' 个采样点';
+  const _v95=(window._P95_CACHE&&window._P95_CACHE.p95!=null)?Number(window._P95_CACHE.p95):Number(d.p95); const _vsm=(window._P95_CACHE&&window._P95_CACHE.samples!=null)?Number(window._P95_CACHE.samples):Number(d.samples);
+  p.textContent=_v95.toFixed(2)+'%'; p.style.color=_v95>=20?'var(--green)':'var(--amber)';
+  document.getElementById('cnt').textContent=_vsm+' 个采样点';
   document.getElementById('st').innerHTML=d.running?'<span style="color:var(--rose)">● 正在补跑保活</span>':'<span style="color:var(--green)">● 静默待机中</span>';
   renderP95Chart(d.recent, d.p95);
 
@@ -2962,6 +2963,213 @@ load(); setInterval(load, 2500); testPing();
 
   }
 
+  function parseRunSummary(events, prevEvents){
+
+    const list = Array.isArray(events) ? events : [];
+
+    const prevList = Array.isArray(prevEvents) ? prevEvents : [];
+
+    const done = [...list].reverse().find(e => e && e.action === "done");
+
+    const last = list[list.length - 1] || {};
+
+    const first = list[0] || {};
+
+    const p3 = done?.p95_3d ?? last.p95_3d ?? last.p95;
+
+    const p7 = done?.p95_7d ?? last.p95_7d;
+
+
+
+    const prevDone = [...prevList].reverse().find(e => e && e.action === "done");
+
+    const prevLast = prevList[prevList.length - 1] || {};
+
+    const prevP3 = prevDone?.p95_3d ?? prevLast.p95_3d ?? prevLast.p95;
+
+    const prevP7 = prevDone?.p95_7d ?? prevLast.p95_7d;
+
+
+
+    let plannedSec = 0, sleepSec = 0, yieldCnt = 0, yieldSec = 0, weightedLoad = 0;
+
+    for(const ev of list){
+
+      const d = String(ev?.detail || "");
+
+      if(ev?.action === "run"){
+
+        for(const m of d.matchAll(/(\d+)%\((\d+)s\)/g)){
+
+          const pct = Number(m[1] || 0);
+
+          const sec = Number(m[2] || 0);
+
+          plannedSec += sec;
+
+          weightedLoad += pct * sec;
+
+        }
+
+        for(const m of d.matchAll(/休眠(\d+)s/g)) sleepSec += Number(m[1] || 0);
+
+      }else if(ev?.action === "yield"){
+
+        yieldCnt += 1;
+
+        const m = d.match(/跳过本段\s*(\d+)s/);
+
+        if(m) yieldSec += Number(m[1] || 0);
+
+      }
+
+    }
+
+
+
+    const plan = done?.planned_run_sec ?? plannedSec;
+
+    const yCnt = done?.yield_count ?? yieldCnt;
+
+    const ySec = done?.yield_sec ?? yieldSec;
+
+    const actual = done?.actual_run_sec ?? Math.max(plan - ySec, 0);
+
+    const ratio = done?.completion_ratio != null
+
+      ? Math.round(Number(done.completion_ratio) * 100)
+
+      : (plan > 0 ? Math.round((actual / plan) * 100) : null);
+
+
+
+    const firstP3 = first?.p95_3d ?? first?.p95;
+    const firstP7 = first?.p95_7d;
+    const d3Raw = !done ? null : (
+      (done?.p95_3d_delta != null) ? Number(done.p95_3d_delta) : (p3 != null && firstP3 != null)
+        ? Number(p3) - Number(firstP3)
+        : (done?.p95_3d_delta ?? ((p3 != null && prevP3 != null) ? Number(p3) - Number(prevP3) : null))
+    );
+    const d7Raw = !done ? null : (
+      (done?.p95_7d_delta != null) ? Number(done.p95_7d_delta) : (p7 != null && firstP7 != null)
+        ? Number(p7) - Number(firstP7)
+        : (done?.p95_7d_delta ?? ((p7 != null && prevP7 != null) ? Number(p7) - Number(prevP7) : null))
+    );
+
+
+
+    const fmtSigned = (v) => (v === null || v === undefined || Number.isNaN(Number(v)))
+
+      ? "" : ` (${Number(v) >= 0 ? "+" : ""}${Number(v).toFixed(2)}%)`;
+
+
+
+    const avgTargetPct = plan > 0 ? (weightedLoad / plan) : 0;
+
+    const estCpu = done?.cpu_delta_est ?? (
+
+      (actual > 0 && avgTargetPct > 0)
+
+        ? (avgTargetPct * (actual / Math.max(actual + sleepSec, 1)) * 0.15)
+
+        : null
+
+    );
+
+    const cpuTxt = (done && done.actual_avg_load != null)
+
+      ? `实测均载 ${Number(done.actual_avg_load).toFixed(1)}% · 压测${done.actual_load_sec||0}s/让位${done.actual_yield_sec||0}s`
+
+      : "实测均载 —";
+
+    if(!done){
+
+      return {
+
+        plan, yCnt, ySec, ratio: null, d3: null, d7: null, p3, p7,
+
+        text: `${last.action || "pending"} · 3d ${p3 ?? "—"}${done ? fmtSigned(d3Raw) : ""} · 7d ${p7 ?? "—"}${done ? fmtSigned(d7Raw) : ""}`
+
+      };
+
+    }
+
+    return {
+
+      plan, yCnt, ySec, ratio,
+
+      d3: d3Raw != null ? Number(d3Raw) : null,
+
+      d7: d7Raw != null ? Number(d7Raw) : null,
+
+      p3, p7,
+
+      text: `有效 ${ratio != null ? ratio + "%" : "—"} · 让位 ${yCnt}次(${ySec}s) · ${cpuTxt} · 3dP95 ${p3 ?? "—"}${fmtSigned(d3Raw)} · 7dP95 ${p7 ?? "—"}${fmtSigned(d7Raw)}`
+
+    };
+
+  }
+
+
+
+  function renderKeepaliveSummaryBar(card, groups){
+
+    if(!card || !Array.isArray(groups) || !groups.length) return;
+
+    let bar = card.querySelector("#ka_batch_summary");
+
+    if(!bar){
+
+      bar = document.createElement("div");
+
+      bar.id = "ka_batch_summary";
+
+      bar.style.cssText = "display:block;margin:8px 0 12px;padding:9px 12px;border-radius:8px;font-size:12.5px;font-weight:500;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.28);color:#e2e8f0;line-height:1.6;font-variant-numeric:tabular-nums";
+
+      const title = card.querySelector(".card-title");
+
+      if(title && title.nextSibling) card.insertBefore(bar, title.nextSibling);
+
+      else card.prepend(bar);
+
+    }
+
+    const sums = groups.map((g, idx) => {
+
+      const cur = Array.isArray(g) ? g : (g?.items || g?.events || []);
+
+      const prev = groups[idx + 1];
+
+      const prevEv = prev ? (Array.isArray(prev) ? prev : (prev?.items || prev?.events || [])) : [];
+
+      return parseRunSummary(cur, prevEv);
+
+    });
+
+    const ratios = sums.map(x => x.ratio).filter(v => v !== null);
+
+    const avgRatio = ratios.length ? Math.round(ratios.reduce((a,b)=>a+b,0)/ratios.length) : 0;
+
+    const sumPlan = sums.reduce((a,x)=>a+(x.plan||0),0);
+
+    const sumYield = sums.reduce((a,x)=>a+(x.ySec||0),0);
+
+    const yieldPct = sumPlan > 0 ? Math.round((sumYield/sumPlan)*100) : 0;
+
+    const d3Sum = sums.reduce((a,x)=>a+(x.d3||0),0);
+
+    const d7Sum = sums.reduce((a,x)=>a+(x.d7||0),0);
+
+    const latest7d = [...sums].reverse().find(x => x.p7 !== null && x.p7 !== undefined)?.p7;
+
+    const gap20 = (latest7d !== null && latest7d !== undefined) ? (Number(latest7d) - 20).toFixed(2) : "—";
+
+    bar.textContent = `最近 ${groups.length} 轮汇总：均值完成率 ${avgRatio}% · 让位占比 ${yieldPct}% · 3dP95累计 ${d3Sum>=0?"+":""}${d3Sum.toFixed(2)}% · 7dP95 ${latest7d ?? "—"}% (${d7Sum>=0?"+":""}${d7Sum.toFixed(2)}%, 距20%线 ${gap20}%)`;
+
+  }
+
+
+
   function getCardAndTitle(){
 
     const spans = Array.from(document.querySelectorAll('.card-title, span, div'));
@@ -3004,7 +3212,7 @@ load(); setInterval(load, 2500); testPing();
 
       bar.id = 'ev-session-bar';
 
-      bar.innerHTML = '<button type="button" class="ev-vbtn active" data-m="session">按执行轮次归类</button><button type="button" class="ev-vbtn" data-m="flat">平铺明细</button><span id="ev-proj-cnt" style="font-size:11px;color:#94a3b8"></span>';
+      bar.innerHTML = '<span id="ev-proj-cnt" style="font-size:12px;color:#94a3b8;font-weight:500"></span>';
 
       bar.addEventListener('click', e => {
 
@@ -3064,6 +3272,58 @@ load(); setInterval(load, 2500); testPing();
 
   }
 
+  function renderSummaryChips(events, prevEvents){
+
+    const sum = parseRunSummary(events, prevEvents);
+
+    const parts = (sum.text || "").split(" · ").filter(Boolean);
+
+    return parts.map(t => {
+
+      let cls = "background:rgba(148,163,184,.14);color:#cbd5e1;border:1px solid rgba(148,163,184,.22)";
+
+      if(t.startsWith("让位") && !t.includes("0次")) cls = "background:rgba(251,191,36,.15);color:#fcd34d;border:1px solid rgba(251,191,36,.30)";
+
+      else if(t.includes("(+") || t.startsWith("预估CPU +")) cls = "background:rgba(52,211,153,.14);color:#6ee7b7;border:1px solid rgba(52,211,153,.28)";
+
+      else if(t.startsWith("3dP95") || t.startsWith("7dP95")) cls = "background:rgba(56,189,248,.14);color:#7dd3fc;border:1px solid rgba(56,189,248,.28)";
+
+      return `<span style="display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;${cls}">${t}</span>`;
+
+    }).join("");
+
+  }
+
+
+
+  window._openEvDetail = function(time, action, detail){
+
+    const rows = Array.from(document.querySelectorAll('#logs tr'));
+
+    const target = rows.find(tr => {
+
+      const txt = tr.textContent || '';
+
+      return (!time || txt.includes(time)) && (!action || txt.includes(action));
+
+    }) || rows.find(tr => time && (tr.textContent || '').includes(time));
+
+    const btn = target && target.querySelector('button');
+
+    if (btn) {
+
+      btn.click();
+
+    } else {
+
+      alert(`[${action || ''}] ${time || ''}\n\n${detail || ''}\n\n(提示：该条记录不在当前分页表格中)`);
+
+    }
+
+  };
+
+
+
   window._renderEventSessions = function(sessions){
 
     if(!Array.isArray(sessions)) return;
@@ -3072,7 +3332,9 @@ load(); setInterval(load, 2500); testPing();
 
     if(!ui) return;
 
-    const { box } = ui;
+    const { card, box } = ui;
+
+    renderKeepaliveSummaryBar(card, sessions);
 
     const cnt = document.getElementById('ev-proj-cnt');
 
@@ -3080,13 +3342,23 @@ load(); setInterval(load, 2500); testPing();
 
     const prevOpen = new Set(Array.from(box.querySelectorAll('.ev-proj.open')).map(el => el.dataset.rid));
 
-    box.innerHTML = sessions.map(s => {
+    box.innerHTML = sessions.map((s, idx) => {
 
       const openCls = prevOpen.has(s.run_id) ? ' open' : '';
 
-      const subs = (s.items || []).map(it => `<div class="ev-sub-row"><span style="color:#94a3b8;white-space:nowrap">${it.time||''}</span><span style="color:#38bdf8;white-space:nowrap">[${it.action||''}]</span><span>${it.detail||''}</span></div>`).join('');
+      const subs = (s.items || []).map(it => {
 
-      return `<div class="ev-proj${openCls}" data-rid="${s.run_id}"><div class="ev-proj-head" onclick="this.parentElement.classList.toggle('open')"><span><strong>${s.time||''}</strong> · ${s.summary||''}</span><span style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span class="ev-proj-tag" style="${tagStyle(s.status)}">${s.status}</span><span style="color:#94a3b8">${s.count}条 ▾</span></span></div><div class="ev-proj-body">${subs}</div></div>`;
+      const t = String(it.time || '').replace(/'/g, "\\'");
+
+      const a = String(it.action || '').replace(/'/g, "\\'");
+
+      const d = String(it.detail || '').replace(/`/g, '').replace(/'/g, "\\'").replace(/\n/g, ' ');
+
+      return `<div class="ev-sub-row" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1"><span style="color:#94a3b8;white-space:nowrap;font-variant-numeric:tabular-nums">${it.time||''}</span><span style="color:#38bdf8;white-space:nowrap">[${it.action||''}]</span><span style="word-break:break-word">${it.detail||''}</span></div><button type="button" class="btn" style="padding:2px 10px;font-size:11px;white-space:nowrap;flex-shrink:0;border-color:rgba(56,189,248,.45);color:#7dd3fc" onclick="event.stopPropagation();window._openEvDetail('${t}','${a}','${d}')">详情</button></div>`;
+
+    }).join('');
+
+      return `<div class="ev-proj${openCls}" data-rid="${s.run_id}"><div class="ev-proj-head" onclick="this.parentElement.classList.toggle('open')"><span style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0"><strong style="color:#f8fafc;font-size:13px;font-variant-numeric:tabular-nums">${s.time||''}</strong><span style="color:#e2e8f0;font-size:12.5px">${s.summary||''}</span><span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px">${renderSummaryChips(s.items || [], (sessions[idx + 1]?.items || []))}</span></span><span style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span class="ev-proj-tag" style="${tagStyle(s.status)}">${s.status}</span><span style="color:#94a3b8">${s.count}条 ▾</span></span></div><div class="ev-proj-body">${subs}</div></div>`;
 
     }).join('');
 

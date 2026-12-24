@@ -14,6 +14,18 @@ LOG="/var/log/keepalive-events.jsonl"
 
 CFG="/opt/roy-panel/keepalive-config.json"
 
+
+
+# keepalive-events 裁剪：只在拿到 flock 后执行，无并发写
+
+if [ -f "$LOG" ] && [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -gt 1000 ]; then
+
+  tail -n 500 "$LOG" > "${LOG}.tmp" && mv "${LOG}.tmp" "$LOG"
+
+fi
+
+
+
 MODE_TAG="[自动]"
 
 [ "${1:-}" = "--manual" ] && MODE_TAG="[手动]"
@@ -71,12 +83,12 @@ PY
 
 
 RUN_ID="run_$(date '+%Y%m%d_%H%M%S')_$$"
+RUN_STARTED=0
 log_event() {
 
   local _p3="${P95_3D:-${1:-0}}" _p7="${P95_7D:-${1:-0}}"
   echo "{\"run_id\":\"${RUN_ID}\",\"time\":\"$(date '+%Y-%m-%d %H:%M:%S')\",\"p95\":$1,\"p95_3d\":${_p3},\"p95_7d\":${_p7},\"target\":$2,\"action\":\"$3\",\"detail\":\"${MODE_TAG} $4\"}" >> "$LOG"
 
-  tail -n 200 "$LOG" > "${LOG}.tmp" 2>/dev/null && mv "${LOG}.tmp" "$LOG" 2>/dev/null
 
 }
 
@@ -112,7 +124,7 @@ VPN_STATE_FILE="/run/keepalive_vpn_state.env"
 
 VPN_LOW_KBPS=200
 
-VPN_HIGH_KBPS=1536
+VPN_HIGH_KBPS=500
 
 VPN_MAX_DEFER=4
 
@@ -124,7 +136,7 @@ VPN_LAST_KBPS=0
 
 sample_iface_kbps() {
 
-  local iface r1 t1 r2 t2 dr dt
+  local iface r1 t1 r2 t2 dr dt rk tk
 
   iface="$(ip -o route get 1.1.1.1 2>/dev/null | awk '{print $5}')"
 
@@ -136,64 +148,35 @@ sample_iface_kbps() {
 
   read -r r2 t2 < <(awk -F'[: ]+' -v i="$iface" '$0 ~ ("^[[:space:]]*"i":") {print $3, $11}' /proc/net/dev 2>/dev/null)
 
-  [ -z "$r1" ] || [ -z "$r2" ] && { echo 0; return 0; }
+  if [ -z "$r1" ] || [ -z "$r2" ]; then echo 0; return 0; fi
 
-  dr=$((r2 - r1)); dt=$((t2 - t1))
+  dr=$((r2-r1)); dt=$((t2-t1))
 
   [ "$dr" -lt 0 ] && dr=0; [ "$dt" -lt 0 ] && dt=0
 
-  echo $(( (dr + dt) / 2 / 1024 ))
+  rk=$((dr/2/1024)); tk=$((dt/2/1024))
+
+  [ "$rk" -gt "$tk" ] && echo "$rk" || echo "$tk"
 
 }
 
-
-
 vpn_check_mode() {
 
-  local k1 k2 kbps defer_cnt=0
+  local kbps
 
-  [ -f "$VPN_STATE_FILE" ] && . "$VPN_STATE_FILE"
+  kbps="$(sample_iface_kbps)"
 
-  k1="$(sample_iface_kbps)"
-
-  k2="$(sample_iface_kbps)"
-
-  kbps=$(( k1 > k2 ? k1 : k2 ))
+  case "$kbps" in ''|*[!0-9]*) kbps=0 ;; esac
 
   VPN_LAST_KBPS="$kbps"
 
+  printf 'defer_cnt=0\n' > "$VPN_STATE_FILE"
 
-
-  if [ "$k1" -gt "$VPN_HIGH_KBPS" ] && [ "$k2" -gt "$VPN_HIGH_KBPS" ]; then
-
-    defer_cnt=$((defer_cnt + 1))
-
-    if [ "$defer_cnt" -ge "$VPN_MAX_DEFER" ]; then
-
-      printf 'defer_cnt=0
-' > "$VPN_STATE_FILE"
-
-      VPN_LAST_MODE="STARVATION"
-
-      return 0
-
-    fi
-
-    printf 'defer_cnt=%d
-' "$defer_cnt" > "$VPN_STATE_FILE"
+  if [ "$kbps" -gt "$VPN_HIGH_KBPS" ]; then
 
     VPN_LAST_MODE="YIELD"
 
-    return 0
-
-  fi
-
-
-
-  printf 'defer_cnt=0
-' > "$VPN_STATE_FILE"
-
-  if [ "$kbps" -ge "$VPN_LOW_KBPS" ]; then
+  elif [ "$kbps" -ge "$VPN_LOW_KBPS" ]; then
 
     VPN_LAST_MODE="THROTTLE"
 
@@ -206,59 +189,223 @@ vpn_check_mode() {
 }
 
 
+
+log_event_abort() {
+
+  local _r="${1:-熔断}" _avg=0 _ts
+
+  if [ "${EXEC_LOAD_SEC:-0}" -gt 0 ]; then
+
+    _avg=$(awk -v w="${EXEC_LOAD_WEIGHT:-0}" -v s="${EXEC_LOAD_SEC:-0}" 'BEGIN{printf "%.2f",w/s}')
+
+  fi
+
+  _ts=$(date '+%Y-%m-%d %H:%M:%S')
+
+  printf '{"run_id":"%s","time":"%s","p95":%s,"p95_3d":%s,"p95_7d":%s,"target":%s,"action":"stop","actual_load_sec":%s,"actual_yield_sec":%s,"actual_sleep_sec":%s,"actual_avg_load":%s,"detail":"%s 本轮被安全中止：%s；实际压测%ss，让位%ss，休眠%ss"}\n' \
+
+    "$RUN_ID" "$_ts" "${P95:-0}" "${P95_3D:-0}" "${P95_7D:-0}" "${TARGET:-0}" \
+
+    "${EXEC_LOAD_SEC:-0}" "${EXEC_YIELD_SEC:-0}" "${EXEC_SLEEP_SEC:-0}" "$_avg" \
+
+    "$MODE_TAG" "$_r" "${EXEC_LOAD_SEC:-0}" "${EXEC_YIELD_SEC:-0}" "${EXEC_SLEEP_SEC:-0}" >> "$LOG"
+
+}
+
+
+
 guard_system() {
 
-  local cur_cpu cur_mem cur_load
+  local cur_cpu cur_mem cur_load reason=""
 
   cur_cpu="$(get_cpu_usage)"
 
-  if awk -v c="$cur_cpu" -v m="$STOP_CPU" 'BEGIN{exit !(c > m)}'; then
+  if awk -v c="$cur_cpu" -v m="$STOP_CPU" 'BEGIN{exit !(c>m)}'; then
 
-    log_event "$1" "$2" "skip" "[跳过-CPU熔断] 当前整机CPU(${cur_cpu}%)超过上限(${STOP_CPU}%)"
-
-    exit 0
+    reason="[跳过-CPU熔断] 当前整机CPU(${cur_cpu}%)超过上限(${STOP_CPU}%)"
 
   fi
 
-  cur_mem="$(get_mem_usage)"
+  if [ -z "$reason" ]; then
 
-  if awk -v c="$cur_mem" -v m="$STOP_MEM" 'BEGIN{exit !(c > m)}'; then
+    cur_mem="$(get_mem_usage)"
 
-    log_event "$1" "$2" "skip" "[跳过-内存熔断] 当前内存(${cur_mem}%)超过上限(${STOP_MEM}%)"
+    if awk -v c="$cur_mem" -v m="$STOP_MEM" 'BEGIN{exit !(c>m)}'; then
 
-    exit 0
+      reason="[跳过-内存熔断] 当前内存(${cur_mem}%)超过上限(${STOP_MEM}%)"
+
+    fi
 
   fi
 
-  cur_load="$(awk '{print $1}' /proc/loadavg)"
+  if [ -z "$reason" ]; then
 
-  if awk -v l="$cur_load" -v m="$STOP_LOAD" 'BEGIN{exit !(l > m)}'; then
+    cur_load="$(awk '{print $1}' /proc/loadavg)"
 
-    log_event "$1" "$2" "skip" "[跳过-负载熔断] 当前负载(${cur_load})超过上限(${STOP_LOAD})"
+    if awk -v l="$cur_load" -v m="$STOP_LOAD" 'BEGIN{exit !(l>m)}'; then
+
+      reason="[跳过-负载熔断] 当前负载(${cur_load})超过上限(${STOP_LOAD})"
+
+    fi
+
+  fi
+
+  if [ -n "$reason" ]; then
+
+    if [ "${RUN_STARTED:-0}" -eq 1 ]; then
+
+      log_event_abort "$reason"
+
+    else
+
+      log_event "${1:-0}" "${2:-0}" "skip" "$reason"
+
+    fi
+
+    if [ -n "${TRACE_PID:-}" ]; then
+
+      kill -TERM "$TRACE_PID" 2>/dev/null || true
+
+      wait "$TRACE_PID" 2>/dev/null || true
+
+    fi
 
     exit 0
 
   fi
 
 }
-
-
 
 [ "$PAUSED" -eq 1 ] && [ "$MODE_TAG" = "[自动]" ] && { log_event 0 0 "skip" "[跳过-暂停] 面板已开启暂停保活"; exit 0; }
 
 
 
-calc_p95() {
 
-  local days="$1"
 
-  find /var/log/sysstat -maxdepth 1 -name 'sa[0-9]*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n "$days" | awk '{print $2}' | sort | xargs -r -I{} sh -c 'LC_ALL=C sar -u -f "$1" 2>/dev/null || true' _ {} | awk '($2=="all" || $3=="all") && $1!="Average:" {print 100 - $NF}' | sort -n | awk 'NR==1{a[1]=$1} {n++; a[n]=$1} END{if(n==0) print 0; else {idx=int(n*0.95); if(idx<1) idx=1; if(idx>n) idx=n; print a[idx]}}'
+log_event_final() {
+
+  local _p3a="${1:-0}" _p7a="${2:-0}" _d3=0 _d7=0 _avg=0 _ts
+
+  _d3=$(awk -v a="$_p3a" -v b="${P95_3D:-0}" 'BEGIN{printf "%.2f",a-b}')
+
+  _d7=$(awk -v a="$_p7a" -v b="${P95_7D:-0}" 'BEGIN{printf "%.2f",a-b}')
+
+  if [ "${EXEC_LOAD_SEC:-0}" -gt 0 ]; then
+
+    _avg=$(awk -v w="${EXEC_LOAD_WEIGHT:-0}" -v s="${EXEC_LOAD_SEC:-0}" 'BEGIN{printf "%.2f",w/s}')
+
+  fi
+
+  _ts=$(date '+%Y-%m-%d %H:%M:%S')
+
+  printf '{"run_id":"%s","time":"%s","p95":%s,"p95_3d":%s,"p95_7d":%s,"p95_3d_delta":%s,"p95_7d_delta":%s,"target":%s,"action":"done","actual_load_sec":%s,"actual_yield_sec":%s,"actual_sleep_sec":%s,"actual_avg_load":%s,"detail":"%s 本轮执行完成 [%s]；实际压测%ss，让位%ss，休眠%ss，压测段均载%s%%"}\n' \
+
+    "$RUN_ID" "$_ts" "${P95:-0}" "$_p3a" "$_p7a" "$_d3" "$_d7" "${TARGET:-0}" \
+
+    "${EXEC_LOAD_SEC:-0}" "${EXEC_YIELD_SEC:-0}" "${EXEC_SLEEP_SEC:-0}" "$_avg" \
+
+    "$MODE_TAG" "$MNAME" "${EXEC_LOAD_SEC:-0}" "${EXEC_YIELD_SEC:-0}" "${EXEC_SLEEP_SEC:-0}" "$_avg" >> "$LOG"
 
 }
 
-P95_3D="$(calc_p95 3)"
+ROY_TOKEN="$(python3 -c "import hashlib,json;c=json.load(open('/opt/roy-panel/config.json'));print(hashlib.sha256((c['auth_key']+'_roy_vps_2026').encode()).hexdigest())" 2>/dev/null || true)"
 
-P95_7D="$(calc_p95 7)"
+
+
+p95_panel() {
+
+  local days="$1" v
+
+  [ -z "$ROY_TOKEN" ] && return 1
+
+  v=$(curl -s --max-time 6 -b "roy_token=$ROY_TOKEN" "http://127.0.0.1:11100/api/p95?days=$days" 2>/dev/null | python3 -c "import sys,json;print(round(float(json.load(sys.stdin).get('p95',0)),2))" 2>/dev/null)
+
+  case "$v" in ''|*[!0-9.]*) return 1 ;; esac
+
+  echo "$v"
+
+}
+
+
+
+p95_get() {
+
+  local days="$1" v
+
+  v="$(p95_panel "$days")" && [ -n "$v" ] && { echo "$v"; return 0; }
+
+  calc_p95 "$days"
+
+}
+
+
+calc_p95() {
+
+  python3 - "$1" <<'P95PY'
+
+import glob, os, re, subprocess, sys, time
+
+days = int(sys.argv[1])
+
+vals = []
+
+cutoff = time.time() - (days + 1) * 86400
+
+files = sorted(glob.glob('/var/log/sysstat/sa[0-9][0-9]'), key=os.path.getmtime)
+
+for fp in files:
+
+    if os.path.getmtime(fp) < cutoff:
+
+        continue
+
+    env = dict(os.environ, LC_ALL='C')
+
+    out = subprocess.run(['sar','-u','-f',fp], text=True,
+
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+
+                         env=env).stdout
+
+    for line in out.splitlines():
+
+        if not re.match(r'^\d{2}:\d{2}:\d{2}\s+', line) or 'all' not in line:
+
+            continue
+
+        try:
+
+            idle = float(line.split()[-1])
+
+            vals.append(round(max(0.0, min(100.0, 100.0-idle)), 2))
+
+        except Exception:
+
+            pass
+
+vals = vals[-days*144:]
+
+if vals:
+
+    sv = sorted(vals)
+
+    result = sv[min(len(sv)-1, int(len(sv)*0.95))]
+
+else:
+
+    result = 0.0
+
+print(round(result, 2))
+
+P95PY
+
+}
+
+
+
+P95_3D="$(p95_get 3)"
+
+P95_7D="$(p95_get 7)"
 
 [ -z "$P95_3D" ] && P95_3D=0
 
@@ -512,12 +659,13 @@ if [ "$MODE_TAG" = "[手动]" ] || awk -v d3="$P95_3D" -v d7="$P95_7D" -v b="$TA
 
 
   log_event "$P95" "$TARGET" "run" "${MNAME}(${NCPU}核): ${DETAIL}"
+  RUN_STARTED=1
 
 
 
   RUN_TS="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')"
 
-  /usr/bin/python3 /opt/roy-panel/trace-collector.py "$RUN_TS" >/dev/null 2>&1 &
+  /usr/bin/python3 /opt/roy-panel/trace-collector.py "$RUN_TS" >/dev/null 2>&1 200>&- &
 
   TRACE_PID=$!
   mkdir -p /tmp/keepalive-runs
@@ -574,11 +722,35 @@ cleanup_run() {
 
 
 
+  EXEC_SLEEP_SEC=0
+
+  EXEC_YIELD_SEC=0
+
+  EXEC_LOAD_SEC=0
+
+  EXEC_LOAD_WEIGHT=0
+
   for ((i=0; i<SEG_CNT; i++)); do
 
     if [ "${SEG_TYPES[$i]}" = "sleep" ]; then
 
-      sleep "${SEG_DURS[$i]}"
+      EXEC_SLEEP_SEC=$((EXEC_SLEEP_SEC+SEG_DURS[$i]))
+
+      _SLEEP_REM="${SEG_DURS[$i]}"
+
+      while [ "$_SLEEP_REM" -gt 0 ]; do
+
+        _SLEEP_SLICE=15
+
+        [ "$_SLEEP_SLICE" -gt "$_SLEEP_REM" ] && _SLEEP_SLICE="$_SLEEP_REM"
+
+        sleep "$_SLEEP_SLICE"
+
+        _SLEEP_REM=$((_SLEEP_REM-_SLEEP_SLICE))
+
+        guard_system "$P95" "$TARGET"
+
+      done
 
     else
 
@@ -590,9 +762,15 @@ cleanup_run() {
 
       SLICE_IDX=0
 
+      _LOGGED_YIELD=0
+
+      _LOGGED_THROTTLE=0
+
       while [ "$REM" -gt 0 ]; do
 
         if [ $((SLICE_IDX % 3)) -eq 0 ]; then
+
+          guard_system "$P95" "$TARGET"
 
           vpn_check_mode
 
@@ -600,9 +778,35 @@ cleanup_run() {
 
         if [ "$VPN_LAST_MODE" = "YIELD" ]; then
 
+          if [ "$_LOGGED_YIELD" -eq 0 ] && declare -F log_event >/dev/null 2>&1; then
+
+            log_event "${P95:-0}" "${TARGET:-0}" "yield" "流量超阈值(${VPN_LAST_KBPS:-0} KB/s)，跳过本段 ${REM}s 让位" 2>/dev/null || true
+
+            _LOGGED_YIELD=1
+
+          fi
+
+          EXEC_YIELD_SEC=$((EXEC_YIELD_SEC+REM))
+
           sleep "$REM"
 
           break
+
+        fi
+
+        EFF_SEG_T="$SEG_T"
+
+        if [ "$VPN_LAST_MODE" = "THROTTLE" ]; then
+
+          [ "$EFF_SEG_T" -gt 25 ] && EFF_SEG_T=25
+
+          if [ "$_LOGGED_THROTTLE" -eq 0 ] && declare -F log_event >/dev/null 2>&1; then
+
+            log_event "${P95:-0}" "${TARGET:-0}" "throttle" "流量降档(${VPN_LAST_KBPS:-0} KB/s)，目标封顶 25%" 2>/dev/null || true
+
+            _LOGGED_THROTTLE=1
+
+          fi
 
         fi
 
@@ -612,17 +816,23 @@ cleanup_run() {
 
         if [ "$SLICE_IDX" -eq 0 ] && [ "${SEG_DURS[$i]}" -ge 15 ]; then
 
-          CUR_L=$((SEG_T * (65 + RANDOM % 16) / 100))
+          CUR_L=$((EFF_SEG_T * (65 + RANDOM % 16) / 100))
 
         elif [ "$REM" -le 7 ] && [ "${SEG_DURS[$i]}" -ge 15 ]; then
 
-          CUR_L=$((SEG_T * (65 + RANDOM % 16) / 100))
+          CUR_L=$((EFF_SEG_T * (65 + RANDOM % 16) / 100))
 
         else
 
           JITTER=$((RANDOM % 13 - 6))
 
-          CUR_L=$((SEG_T + JITTER))
+          CUR_L=$((EFF_SEG_T + JITTER))
+
+        fi
+
+        if [ "$VPN_LAST_MODE" = "THROTTLE" ] && [ "$CUR_L" -gt 25 ]; then
+
+          CUR_L=25
 
         fi
 
@@ -631,6 +841,10 @@ cleanup_run() {
         [ "$CUR_L" -gt "$CAP" ] && CUR_L="$CAP"
 
         /usr/bin/nice -n 19 /usr/bin/stress-ng --cpu "$NCPU" --cpu-load "$CUR_L" --timeout "${SLICE}s" >/dev/null 2>&1
+
+        EXEC_LOAD_SEC=$((EXEC_LOAD_SEC+SLICE))
+
+        EXEC_LOAD_WEIGHT=$((EXEC_LOAD_WEIGHT+CUR_L*SLICE))
 
         REM=$((REM - SLICE))
 
@@ -653,7 +867,9 @@ cleanup_run() {
   fi
 
 
-  log_event "$P95" "$TARGET" "done" "本轮保活执行完成 [${MNAME}]"
+  _P95A3="$(p95_get 3)"
+  _P95A7="$(p95_get 7)"
+  log_event_final "${_P95A3:-0}" "${_P95A7:-0}"
 
 else
 
